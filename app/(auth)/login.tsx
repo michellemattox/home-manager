@@ -40,10 +40,22 @@ export default function LoginScreen() {
   const onLogin = async (data: FormData) => {
     setError(null);
     setLoading(true);
-    const { error: signInError } = await supabase.auth.signInWithPassword(data);
+    const { error: signInError } = await supabase.auth.signInWithPassword({
+      email: data.email.trim().toLowerCase(),
+      password: data.password,
+    });
     setLoading(false);
     if (signInError) {
-      setError(signInError.message);
+      // Supabase returns the same generic "Invalid login credentials" for a
+      // wrong password AND for an account that has no password at all — which
+      // is every member onboarded through an invite email, since the invite
+      // flow signs them in by magic link and never sets one. Point at the reset
+      // flow instead of repeating a message that sends people nowhere.
+      setError(
+        /invalid login credentials/i.test(signInError.message)
+          ? "We couldn't sign you in with that email and password. If you joined from an invite email, you may never have set a password \u2014 use \"Forgot password?\" below to create one."
+          : signInError.message
+      );
     } else {
       await AsyncStorage.setItem(
         "@mattox_remember_device",
@@ -145,7 +157,16 @@ export default function LoginScreen() {
           />
         </WebForm>
 
-        <View className="flex-row justify-center mt-6">
+        <View className="flex-row justify-center mt-5">
+          <Text
+            className="text-blue-600 font-semibold"
+            onPress={() => router.push("/reset-password")}
+          >
+            Forgot password?
+          </Text>
+        </View>
+
+        <View className="flex-row justify-center mt-4">
           <Text className="text-gray-500">Don't have an account? </Text>
           <Text
             className="text-blue-600 font-semibold"

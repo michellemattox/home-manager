@@ -20,21 +20,27 @@ function makeStorage() {
   };
 }
 
-// On web, React Strict Mode double-mounts components which orphans the
-// navigator.locks auth token lock, causing all Supabase requests to hang
-// for 5+ seconds. Bypass the lock entirely on web — safe for a single-tab app.
-const webLock = async (
-  _name: string,
-  _acquireTimeout: number,
-  fn: () => Promise<void>
-): Promise<void> => fn();
-
+// NOTE: no custom `lock` is passed, on purpose. supabase-js picks `navigatorLock`
+// on web (real cross-tab exclusion) and falls back to an in-process queue on
+// native, which is what we want on both.
+//
+// We used to override web with a no-op lock because a React Strict Mode
+// double-mount could orphan the navigator.locks handle and hang every Supabase
+// request for 5s (the lockAcquireTimeout). That is fixed upstream as of
+// @supabase/auth-js 2.99.2: on acquire timeout it now re-requests the lock with
+// `{ steal: true }` rather than giving up (see its lib/locks.js, and
+// supabase/supabase#42505).
+//
+// The no-op turned out to be worse than the bug it worked around. With no lock,
+// two tabs — or one tab racing itself — can refresh the token concurrently; the
+// slower request presents an already-rotated refresh token, Supabase treats that
+// as reuse and revokes the entire token family, and the user is silently signed
+// out with no way back in except a password they may never have set.
 export const supabase = createClient<Database>(supabaseUrl, supabaseAnonKey, {
   auth: {
     storage: makeStorage(),
     autoRefreshToken: true,
     persistSession: true,
     detectSessionInUrl: Platform.OS === "web",
-    ...(Platform.OS === "web" ? { lock: webLock } : {}),
   },
 });

@@ -60,6 +60,14 @@ function AuthGate({ children }: { children: React.ReactNode }) {
         if (access_token && refresh_token) {
           await supabase.auth.setSession({ access_token, refresh_token });
         }
+        // A password-recovery link carries type=recovery. setSession emits
+        // SIGNED_IN (not PASSWORD_RECOVERY), so on native we have to spot it
+        // here or AuthGate would drop them straight into the app with no
+        // chance to pick a password.
+        if (params.get("type") === "recovery") {
+          router.replace("/reset-password");
+          return;
+        }
       }
       // Navigate to join screen if path is /join
       const parsed = Linking.parse(url);
@@ -105,6 +113,13 @@ function AuthGate({ children }: { children: React.ReactNode }) {
         }
 
         setSession(newSession);
+
+        // Web gets a real PASSWORD_RECOVERY event once detectSessionInUrl has
+        // consumed the hash. Deliberately no early return — the household
+        // lookup below still needs to run so householdChecked resolves.
+        if (event === "PASSWORD_RECOVERY") {
+          router.replace("/reset-password");
+        }
 
         if (event === "SIGNED_OUT") {
           clearHousehold();
@@ -206,11 +221,18 @@ function AuthGate({ children }: { children: React.ReactNode }) {
     // the app restarts with a valid stored session.
     if (!authReady) return;
 
-    // Not logged in → always go to login (but allow /join through)
+    // /reset-password has to survive every gate below: it is reachable with no
+    // session (requesting a link) and with a live one (landing from a recovery
+    // link), so neither the login redirect nor the into-the-app redirect may
+    // fire while we are on it.
+    const inResetPassword =
+      (segments as string[])[0] === "reset-password";
+
+    // Not logged in → always go to login (but allow /join and /reset-password)
     if (session === null) {
       const inAuth = segments[0] === "(auth)";
       const inJoin = segments[0] === "join";
-      if (!inAuth && !inJoin) router.replace("/(auth)/login");
+      if (!inAuth && !inJoin && !inResetPassword) router.replace("/(auth)/login");
       return;
     }
 
@@ -219,7 +241,7 @@ function AuthGate({ children }: { children: React.ReactNode }) {
     // the background and clear/replace state if anything has changed.
     if (household) {
       const inApp = segments[0] === "(app)";
-      if (!inApp) router.replace("/(app)/(home)");
+      if (!inApp && !inResetPassword) router.replace("/(app)/(home)");
       return;
     }
 
@@ -230,7 +252,8 @@ function AuthGate({ children }: { children: React.ReactNode }) {
     const inOnboarding =
       segments[0] === "(auth)" && (segments as string[])[1] === "onboarding";
     const inJoin = segments[0] === "join";
-    if (!inOnboarding && !inJoin) router.replace("/(auth)/onboarding");
+    if (!inOnboarding && !inJoin && !inResetPassword)
+      router.replace("/(auth)/onboarding");
   }, [authReady, session, segments, householdChecked, household]);
 
   // Cover the entire pre-routed window with a branded loading screen so the
@@ -240,10 +263,11 @@ function AuthGate({ children }: { children: React.ReactNode }) {
   //   3. Signed in + household known, router.replace hasn't landed in (app) yet
   const inJoin = segments[0] === "join";
   const inApp = segments[0] === "(app)";
+  const onResetPassword = (segments as string[])[0] === "reset-password";
   const showLoading =
     !authReady ||
-    (!!session && !household && !householdChecked && !inJoin) ||
-    (!!session && !!household && !inApp && !inJoin);
+    (!!session && !household && !householdChecked && !inJoin && !onResetPassword) ||
+    (!!session && !!household && !inApp && !inJoin && !onResetPassword);
 
   if (showLoading) {
     return <LoadingScreen />;

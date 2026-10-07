@@ -54,9 +54,13 @@ Implications for anyone tempted to fix this:
 - No session → redirect to `/(auth)/login`
 - Session, no household → redirect to `/(auth)/onboarding`
 - Session + household → redirect to `/(app)/(home)`
-- **Exceptions**: `segments[0] === "join"` is allowed through all gates (invite flow)
+- **Exceptions**: `segments[0] === "join"` (invite flow) and `segments[0] === "reset-password"` (password recovery) are allowed through all gates
 
-The `app/join.tsx` file at the root handles invite acceptance and is the only route outside `(auth)` and `(app)`.
+Two routes sit at the root, outside `(auth)` and `(app)`, because each must work both with and without a session:
+- `app/join.tsx` — invite acceptance.
+- `app/reset-password.tsx` — password recovery, see **Password Recovery** below.
+
+When adding another such route, it needs allowing in **four** places in `app/_layout.tsx`, not one: the `session === null` branch, the `household` fast-path, the onboarding branch, and the `showLoading` expression. Miss `showLoading` and the screen renders as a permanent `LoadingScreen` for anyone who already has a household.
 
 ### Tab Structure (`app/(app)/_layout.tsx`)
 8 tabs: **Home, Ideas, Tasks, Projects, Activity, Goals, Garden, Travel**. Services and Vendors are separate tab-bar entries but visually hidden (no label). Settings is a push screen from Home.
@@ -96,6 +100,17 @@ When project/trip checklist items are marked done, they're archived to `complete
 
 ### Supabase Client (`src/lib/supabase.ts`)
 Platform-aware storage: `expo-secure-store` on native, `localStorage` on web. `detectSessionInUrl` is enabled for web to pick up auth tokens from URL hash after email invite redirects.
+
+**No custom `lock` is passed — do not re-add one.** supabase-js picks `navigatorLock` on web and an in-process queue on native. There used to be a no-op lock override on web, to dodge a React Strict Mode double-mount orphaning the `navigator.locks` handle and hanging every request for 5s. That is fixed upstream in `@supabase/auth-js` 2.99.2, which now re-requests with `{ steal: true }` on acquire timeout. The no-op was the worse trade: with no lock, two tabs can refresh the token concurrently, the slower one presents an already-rotated refresh token, Supabase treats it as reuse and revokes the whole token family, and the user is silently signed out.
+
+### Password Recovery
+`app/reset-password.tsx` is one route serving both halves of the flow, branching on whether a session exists (after `authReady`, so the web hash has been consumed):
+- **No session** → email form → `resetPasswordForEmail` with `redirectTo` = `window.location.origin + "/reset-password"` on web, `Linking.createURL("/reset-password")` on native. Both must be on the project's allowed redirect list (Supabase Dashboard → Authentication → URL Configuration).
+- **Session** → new-password form → `updateUser({ password })`, then a deliberate `signOut()` (global scope, so a forwarded recovery email can't leave another session live) and back to login, which proves the new password works.
+
+Getting there differs by platform: web fires a real `PASSWORD_RECOVERY` event once `detectSessionInUrl` consumes the hash; native's deep-link handler calls `setSession` directly, which emits `SIGNED_IN`, so `app/_layout.tsx` sniffs `type=recovery` out of the hash itself. Both are handled in `_layout.tsx`.
+
+**Why this exists:** the invite flow (`invite-member`) onboards members via `inviteUserByEmail` / `generateLink`, neither of which sets a password — so invited members ride entirely on their refresh token. When that token dies they hit `signInWithPassword`, and Supabase answers "Invalid login credentials" for *no password set* exactly as it does for *wrong password*. `login.tsx` special-cases that string to point at the reset flow rather than repeating a dead end.
 
 ### Row-Level Security
 All tables use RLS. The `is_household_member(household_id)` function is the main gate — it checks `household_members` for the current `auth.uid()`. Policies that deviate from this pattern are noted in the migration that creates them.
