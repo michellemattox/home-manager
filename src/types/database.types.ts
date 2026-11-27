@@ -457,6 +457,7 @@ export type Database = {
       }
       garden_areas: {
         Row: {
+          is_active: boolean
           created_at: string
           household_id: string
           id: string
@@ -467,6 +468,7 @@ export type Database = {
           width_ft: number
         }
         Insert: {
+          is_active?: boolean
           created_at?: string
           household_id: string
           id?: string
@@ -477,6 +479,7 @@ export type Database = {
           width_ft?: number
         }
         Update: {
+          is_active?: boolean
           created_at?: string
           household_id?: string
           id?: string
@@ -1129,6 +1132,7 @@ export type Database = {
       }
       gifts: {
         Row: {
+          holiday: string | null
           added_by_member_id: string | null
           bought: boolean
           bought_at: string | null
@@ -1149,6 +1153,7 @@ export type Database = {
           totals_cleared_at: string | null
         }
         Insert: {
+          holiday?: string | null
           added_by_member_id?: string | null
           bought?: boolean
           bought_at?: string | null
@@ -1169,6 +1174,7 @@ export type Database = {
           totals_cleared_at?: string | null
         }
         Update: {
+          holiday?: string | null
           added_by_member_id?: string | null
           bought?: boolean
           bought_at?: string | null
@@ -1394,6 +1400,7 @@ export type Database = {
       }
       household_members: {
         Row: {
+          birthday: string | null
           color_hex: string
           display_name: string
           household_id: string
@@ -1404,6 +1411,7 @@ export type Database = {
           user_id: string
         }
         Insert: {
+          birthday?: string | null
           color_hex?: string
           display_name: string
           household_id: string
@@ -1414,6 +1422,7 @@ export type Database = {
           user_id: string
         }
         Update: {
+          birthday?: string | null
           color_hex?: string
           display_name?: string
           household_id?: string
@@ -1956,6 +1965,7 @@ export type Database = {
       }
       recurring_tasks: {
         Row: {
+          garden_area_id: string | null
           anchor_date: string
           assigned_member_id: string | null
           category: string | null
@@ -1978,6 +1988,7 @@ export type Database = {
           title: string
         }
         Insert: {
+          garden_area_id?: string | null
           anchor_date: string
           assigned_member_id?: string | null
           category?: string | null
@@ -2000,6 +2011,7 @@ export type Database = {
           title: string
         }
         Update: {
+          garden_area_id?: string | null
           anchor_date?: string
           assigned_member_id?: string | null
           category?: string | null
@@ -2093,6 +2105,7 @@ export type Database = {
       }
       tasks: {
         Row: {
+          garden_area_id: string | null
           assigned_member_id: string | null
           completed_at: string | null
           created_at: string | null
@@ -2108,6 +2121,7 @@ export type Database = {
           title: string
         }
         Insert: {
+          garden_area_id?: string | null
           assigned_member_id?: string | null
           completed_at?: string | null
           created_at?: string | null
@@ -2123,6 +2137,7 @@ export type Database = {
           title: string
         }
         Update: {
+          garden_area_id?: string | null
           assigned_member_id?: string | null
           completed_at?: string | null
           created_at?: string | null

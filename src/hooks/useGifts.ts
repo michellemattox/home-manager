@@ -1,6 +1,6 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/lib/supabase";
-import type { Gift } from "@/types/app.types";
+import type { Gift, GiftHoliday } from "@/types/app.types";
 
 export function useGifts(householdId: string | undefined) {
   return useQuery({
@@ -22,7 +22,7 @@ export function useGifts(householdId: string | undefined) {
 export function useCreateGift() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async (gift: Omit<Gift, "id" | "created_at" | "bought" | "bought_by_member_id" | "bought_at" | "totals_cleared_at">) => {
+    mutationFn: async (gift: Omit<Gift, "id" | "created_at" | "bought" | "bought_by_member_id" | "bought_at" | "totals_cleared_at" | "holiday">) => {
       const { data, error } = await supabase
         .from("gifts")
         .insert(gift)
@@ -65,15 +65,18 @@ export function useMarkGiftBought() {
       householdId,
       buyerId,
       bought,
+      holiday,
     }: {
       id: string;
       householdId: string;
       buyerId: string;
       bought: boolean;
+      /** Occasion the gift was bought for (person lists only; Home list passes none). */
+      holiday?: GiftHoliday | null;
     }) => {
       const updates = bought
-        ? { bought: true, bought_by_member_id: buyerId, bought_at: new Date().toISOString() }
-        : { bought: false, bought_by_member_id: null, bought_at: null };
+        ? { bought: true, bought_by_member_id: buyerId, bought_at: new Date().toISOString(), holiday: holiday ?? null }
+        : { bought: false, bought_by_member_id: null, bought_at: null, holiday: null };
       const { error } = await supabase.from("gifts").update(updates).eq("id", id);
       if (error) throw error;
       return householdId;
@@ -95,16 +98,19 @@ export function useMarkGiftSetBought() {
       setName,
       buyerId,
       bought,
+      holiday,
     }: {
       householdId: string;
       recipientMemberId: string | null;
       setName: string;
       buyerId: string;
       bought: boolean;
+      /** Occasion the gift was bought for (person lists only; Home list passes none). */
+      holiday?: GiftHoliday | null;
     }) => {
       const updates = bought
-        ? { bought: true, bought_by_member_id: buyerId, bought_at: new Date().toISOString() }
-        : { bought: false, bought_by_member_id: null, bought_at: null };
+        ? { bought: true, bought_by_member_id: buyerId, bought_at: new Date().toISOString(), holiday: holiday ?? null }
+        : { bought: false, bought_by_member_id: null, bought_at: null, holiday: null };
       const base = supabase
         .from("gifts")
         .update(updates)
@@ -167,17 +173,45 @@ export function useDeleteGift() {
   });
 }
 
-export function useClearGiftTotals() {
+// Clear the chosen holidays: bought gifts tagged with any of them on a person's
+// list are DELETED (removing them from the recipient's list and from the
+// buyer's running total, which is summed from bought rows). `includeUntagged`
+// covers everything else that still counts toward a total — bought Home-list
+// items and person-list items with no holiday — using the original Clear
+// Totals behavior: zero them via totals_cleared_at but keep the rows.
+// The same holiday deletes also run automatically from pg_cron (migration 064).
+export function useClearGiftHolidays() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async (householdId: string) => {
-      const { error } = await supabase
-        .from("gifts")
-        .update({ totals_cleared_at: new Date().toISOString() })
-        .eq("household_id", householdId)
-        .eq("bought", true)
-        .is("totals_cleared_at", null);
-      if (error) throw error;
+    mutationFn: async ({
+      householdId,
+      holidays,
+      includeUntagged,
+    }: {
+      householdId: string;
+      holidays: GiftHoliday[];
+      includeUntagged: boolean;
+    }) => {
+      if (holidays.length > 0) {
+        const { error } = await supabase
+          .from("gifts")
+          .delete()
+          .eq("household_id", householdId)
+          .eq("bought", true)
+          .not("recipient_member_id", "is", null)
+          .in("holiday", holidays);
+        if (error) throw error;
+      }
+      if (includeUntagged) {
+        const { error } = await supabase
+          .from("gifts")
+          .update({ totals_cleared_at: new Date().toISOString() })
+          .eq("household_id", householdId)
+          .eq("bought", true)
+          .is("holiday", null)
+          .is("totals_cleared_at", null);
+        if (error) throw error;
+      }
       return householdId;
     },
     onSuccess: (householdId) =>

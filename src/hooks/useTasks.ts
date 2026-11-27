@@ -4,6 +4,19 @@ import { useUndoStore } from "@/stores/undoStore";
 import { useCompletedStore } from "@/stores/completedStore";
 import type { Task } from "@/types/app.types";
 
+// Tasks linked to a garden that's switched off (garden_areas.is_active = false)
+// fall silent: they're dropped from the active lists that feed Home, Tasks and
+// the overdue badge, and reappear when the garden is switched back on. The
+// embedded `garden_area` join is stripped so rows keep the plain table shape
+// (nothing spreads a join object back into an update).
+export function withoutSwitchedOffGardens<T extends { garden_area?: { is_active: boolean } | null }>(
+  rows: T[] | null
+): Omit<T, "garden_area">[] {
+  return (rows ?? [])
+    .filter((r) => r.garden_area?.is_active !== false)
+    .map(({ garden_area: _ga, ...rest }) => rest);
+}
+
 export function useTasks(householdId: string | undefined) {
   return useQuery({
     queryKey: ["tasks", householdId],
@@ -11,12 +24,12 @@ export function useTasks(householdId: string | undefined) {
       if (!householdId) return [];
       const { data, error } = await supabase
         .from("tasks")
-        .select("*")
+        .select("*, garden_area:garden_areas(is_active)")
         .eq("household_id", householdId)
         .eq("is_completed", false)
         .order("due_date", { ascending: true, nullsFirst: false });
       if (error) throw error;
-      return (data ?? []) as Task[];
+      return withoutSwitchedOffGardens(data as any) as Task[];
     },
     enabled: !!householdId,
   });
@@ -45,7 +58,9 @@ export function useCreateTask() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: async (
-      task: Omit<Task, "id" | "created_at" | "is_completed" | "completed_at">
+      task: Omit<Task, "id" | "created_at" | "is_completed" | "completed_at" | "garden_area_id"> & {
+        garden_area_id?: string | null;
+      }
     ) => {
       const { data, error } = await supabase
         .from("tasks")

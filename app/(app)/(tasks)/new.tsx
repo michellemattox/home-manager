@@ -14,6 +14,7 @@ import { z } from "zod";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Input } from "@/components/ui/Input";
+import { GardenPicker } from "@/components/ui/GardenPicker";
 import { DateInput } from "@/components/ui/DateInput";
 import { Button } from "@/components/ui/Button";
 import { showAlert } from "@/lib/alert";
@@ -70,6 +71,9 @@ export default function NewTaskScreen() {
   // Personal task toggles
   const [llIsPersonal, setLlIsPersonal] = useState(false);
   const [paIsPersonal, setPaIsPersonal] = useState(false);
+  // Optional garden link — task goes silent while that garden is switched off
+  const [llGardenId, setLlGardenId] = useState<string | null>(null);
+  const [paGardenId, setPaGardenId] = useState<string | null>(null);
 
   // Repeat picker state
   const [showRepeatPicker, setShowRepeatPicker] = useState(false);
@@ -137,6 +141,7 @@ export default function NewTaskScreen() {
           linked_event_type: null,
           linked_event_id: null,
           is_personal: llIsPersonal,
+          garden_area_id: llGardenId,
         });
       } else {
         const freqDays =
@@ -164,6 +169,7 @@ export default function NewTaskScreen() {
           is_active: true,
           time_of_day: data.timeOfDay?.trim() ? normalizeTimeTo24h(data.timeOfDay.trim()) : null,
           is_personal: llIsPersonal,
+          garden_area_id: llGardenId,
           days_of_week: ruleDaysOfWeek,
           nth_week: ruleNthWeek,
           nth_weekday: ruleNthWeekday,
@@ -238,6 +244,7 @@ export default function NewTaskScreen() {
           linked_event_type: null,
           linked_event_id: null,
           is_personal: paIsPersonal,
+          garden_area_id: paGardenId,
         });
       }
       Keyboard.dismiss();
@@ -316,6 +323,7 @@ export default function NewTaskScreen() {
               name="anchorDate"
               render={({ field: { onChange, value } }) => (
                 <DateInput
+                  preferToday
                   label="Start / Due Date"
                   value={value ?? ""}
                   onChange={onChange}
@@ -412,6 +420,8 @@ export default function NewTaskScreen() {
               />
             </View>
 
+            <GardenPicker value={llGardenId} onChange={setLlGardenId} />
+
             <Text className="text-sm font-medium text-gray-700 mb-2">Assign To (optional)</Text>
             <Controller
               control={llControl}
@@ -482,6 +492,7 @@ export default function NewTaskScreen() {
               name="dueDate"
               render={({ field: { onChange, value } }) => (
                 <DateInput
+                  preferToday
                   label="Due Date (optional)"
                   value={value ?? ""}
                   onChange={onChange}
@@ -501,6 +512,11 @@ export default function NewTaskScreen() {
                 thumbColor="#fff"
               />
             </View>
+
+            {/* Project checklist items aren't garden-linked; standalone tasks are */}
+            {!selectedProjectId && (
+              <GardenPicker value={paGardenId} onChange={setPaGardenId} />
+            )}
 
             <Text className="text-sm font-medium text-gray-700 mb-2">Assign To (optional)</Text>
             <Controller

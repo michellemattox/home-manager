@@ -8,8 +8,10 @@ import {
   Alert,
   RefreshControl,
   Image,
+  Switch,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
+import { showAlert } from "@/lib/alert";
 import { useRouter } from "expo-router";
 import { AppHeader } from "@/components/ui/AppHeader";
 import { Card } from "@/components/ui/Card";
@@ -28,6 +30,7 @@ import {
   useGardenAreas,
   useCreateGardenArea,
   useUpdateGardenArea,
+  useSetGardenAreaActive,
   useDeleteGardenArea,
 } from "@/hooks/useGardenMap";
 import { useGardenWeather } from "@/hooks/useGardenWeather";
@@ -115,6 +118,7 @@ export default function GardenScreen() {
   const { data: plots = [], isLoading, refetch } = useGardenAreas(householdId);
   const createPlot = useCreateGardenArea();
   const updatePlot = useUpdateGardenArea();
+  const setAreaActive = useSetGardenAreaActive();
   const deletePlot = useDeleteGardenArea();
 
   // Dashboard data
@@ -531,6 +535,13 @@ export default function GardenScreen() {
                 }
                 onEdit={() => openEdit(plot)}
                 onDelete={() => confirmDelete(plot)}
+                onToggleActive={(active) =>
+                  householdId &&
+                  setAreaActive.mutate(
+                    { id: plot.id, householdId, active },
+                    { onError: (e: any) => showAlert("Error", e.message) }
+                  )
+                }
               />
             ))}
           </View>
@@ -650,20 +661,25 @@ function PlotCard({
   onOpen,
   onEdit,
   onDelete,
+  onToggleActive,
 }: {
   plot: GardenArea;
   onOpen: () => void;
   onEdit: () => void;
   onDelete: () => void;
+  onToggleActive: (active: boolean) => void;
 }) {
+  const active = plot.is_active !== false;
   return (
     <Card className="p-0 overflow-hidden">
       <TouchableOpacity onPress={onOpen} activeOpacity={0.7}>
-        <View className="bg-green-700 px-4 py-3 flex-row items-center justify-between">
+        <View
+          className={`${active ? "bg-green-700" : "bg-gray-500"} px-4 py-3 flex-row items-center justify-between`}
+        >
           <Text className="text-white text-base font-bold">{plot.name}</Text>
           <View className="flex-row items-center gap-2">
-            <View className="bg-green-600 rounded-lg px-2 py-1">
-              <Text className="text-green-100 text-xs">{plot.width_ft}×{plot.length_ft} ft</Text>
+            <View className={`${active ? "bg-green-600" : "bg-gray-400"} rounded-lg px-2 py-1`}>
+              <Text className="text-white text-xs">{plot.width_ft}×{plot.length_ft} ft</Text>
             </View>
           </View>
         </View>
@@ -685,6 +701,25 @@ function PlotCard({
           </View>
         </View>
       </TouchableOpacity>
+      {/* On/off switch — off silences this garden's tasks and watering reminders */}
+      <View className="px-4 py-3 border-t border-gray-100 flex-row items-center justify-between">
+        <View className="flex-1 mr-3">
+          <Text className="text-sm font-semibold text-gray-900">
+            {active ? "Garden on" : "Garden off"}
+          </Text>
+          <Text className="text-xs text-gray-400">
+            {active
+              ? "Its tasks show on Home and Tasks."
+              : "Its tasks are hidden until you turn it back on."}
+          </Text>
+        </View>
+        <Switch
+          value={active}
+          onValueChange={onToggleActive}
+          trackColor={{ false: "#e5e7eb", true: "#15803d" }}
+          thumbColor="#fff"
+        />
+      </View>
     </Card>
   );
 }

@@ -5,9 +5,11 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/lib/supabase";
 import { normalizeCropKey } from "@/lib/gardenCatalog";
+import { format } from "date-fns";
+import { firstFutureOccurrence } from "@/utils/scheduleUtils";
 import type {
   GardenArea, GardenBed, GardenHardscape, GardenSupport, GardenCrop,
-  GardenCropHistoryChoice,
+  GardenCropHistoryChoice, FrequencyType,
 } from "@/types/app.types";
 import type { Database } from "@/types/database.types";
 
@@ -57,6 +59,50 @@ export function useUpdateGardenArea() {
       return householdId;
     },
     onSuccess: (householdId) => qc.invalidateQueries({ queryKey: ["garden_areas", householdId] }),
+  });
+}
+
+// Garden on/off switch. Off hides the garden's linked tasks (see
+// withoutSwitchedOffGardens in useTasks.ts) and its watering reminder. Turning
+// it back on fast-forwards that garden's overdue repeating tasks to their next
+// upcoming date so you don't come back to a pile of overdue items.
+export function useSetGardenAreaActive() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ id, householdId, active }: { id: string; householdId: string; active: boolean }) => {
+      const { error } = await supabase.from("garden_areas").update({ is_active: active }).eq("id", id);
+      if (error) throw error;
+      if (active) {
+        const today = format(new Date(), "yyyy-MM-dd");
+        const { data: overdue, error: qErr } = await supabase
+          .from("recurring_tasks")
+          .select("id, frequency_type, frequency_days, next_due_date, days_of_week, nth_week, nth_weekday")
+          .eq("garden_area_id", id)
+          .eq("is_active", true)
+          .lt("next_due_date", today);
+        if (qErr) throw qErr;
+        for (const t of (overdue ?? []) as any[]) {
+          const [y, m, d] = String(t.next_due_date).split("-").map(Number);
+          const next = firstFutureOccurrence(
+            t.frequency_type as FrequencyType,
+            t.frequency_days,
+            new Date(y, m - 1, d),
+            { daysOfWeek: t.days_of_week, nthWeek: t.nth_week, nthWeekday: t.nth_weekday }
+          );
+          const { error: uErr } = await supabase
+            .from("recurring_tasks")
+            .update({ next_due_date: next })
+            .eq("id", t.id);
+          if (uErr) throw uErr;
+        }
+      }
+      return householdId;
+    },
+    onSuccess: (householdId) => {
+      qc.invalidateQueries({ queryKey: ["garden_areas", householdId] });
+      qc.invalidateQueries({ queryKey: ["recurring_tasks", householdId] });
+      qc.invalidateQueries({ queryKey: ["tasks", householdId] });
+    },
   });
 }
 

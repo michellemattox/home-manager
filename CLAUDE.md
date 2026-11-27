@@ -180,6 +180,20 @@ Member filters across Home and Tasks tabs use `filterStore` (Zustand + AsyncStor
 
 Gift filters use the same pattern via `src/stores/giftFilterStore.ts` (`recipientFilter`, `sortMode`, `filtersOpen` persisted; search text is session-only).
 
+### Gift Holidays (migration 064)
+Marking a **person-list** gift Bought opens a holiday pop-up (Birthday / Christmas / Anniversary / Other) stored in `gifts.holiday`; the shared Home list never gets one. Gifts bought before 064 have `holiday = null` and can be tagged one at a time from the Edit modal (chips shown only to non-recipients, for bought person-list gifts).
+- **Clear** (multi-select modal, `useClearGiftHolidays`) DELETES bought person-list gifts with the chosen holidays — deleting the row is what drops it from the buyer's running total. The "No holiday / Home list" option keeps the old behavior: stamps `totals_cleared_at`, rows stay.
+- **Auto-clear**: `auto_clear_holiday_gifts()` runs from pg_cron daily at 08:15 UTC (just after midnight PT): Birthday gifts the day after the recipient's `household_members.birthday` (month/day only, year 2000 placeholder, edited in Settings → Members), Christmas on Dec 26, Anniversary on Aug 10.
+
+### Garden On/Off (migration 064)
+`garden_areas.is_active` is toggled from the Switch on each garden card (`useSetGardenAreaActive`). `recurring_tasks.garden_area_id` / `tasks.garden_area_id` link a task to a garden via the optional `GardenPicker` in the task forms. `useTasks` / `useRecurringTasks` embed `garden_area:garden_areas(is_active)` and drop off-garden rows via `withoutSwitchedOffGardens` (which also strips the join), so they vanish from Home, Tasks and the overdue badge; `send-reminders` skips them too, and Home's watering card skips off gardens. Switching a garden back on fast-forwards its overdue recurring tasks with `firstFutureOccurrence`.
+
+### Task Date Fields (`DateInput preferToday`)
+Task/checklist date fields pass `preferToday`: tapping into the field or opening the calendar snaps an empty or past date to today (PT), so the picker opens on today. Future dates are untouched.
+
+### useAutoSave Serializes Saves
+`useAutoSave` runs one save at a time (`inFlightRef`) and re-checks dirtiness after waiting. This is what prevents duplicate gifts: the new-gift draft's first save is an INSERT, and a second save (debounce, close flush, app resume) that started before it returned used to insert again. The gift draft id lives in a ref (`newGiftDraftIdRef`), not state, for the same reason.
+
 ### Cross-Tab Back Navigation
 `src/stores/navStore.ts` keeps two values: `lastTabRoute` (the tab the user is currently on) and `previousTabRoute` (the tab before that). `src/hooks/useTrackLastTab.ts` is mounted in `app/(app)/_layout.tsx` and updates them whenever `useSegments()` resolves to a tab index (e.g. `["(app)", "(home)"]`, length 2). Detail screens override the Back chevron:
 

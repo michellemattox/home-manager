@@ -1419,6 +1419,7 @@ export default function ProjectDetailScreen() {
             </View>
 
             <DateInput
+              preferToday
               label="Due Date (optional)"
               value={addItemDate}
               onChange={setAddItemDate}
@@ -1486,6 +1487,7 @@ export default function ProjectDetailScreen() {
             </View>
 
             <DateInput
+              preferToday
               label="Due Date (optional)"
               value={editItemDate}
               onChange={setEditItemDate}

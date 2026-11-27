@@ -37,6 +37,7 @@ import { Badge } from "@/components/ui/Badge";
 import { Input } from "@/components/ui/Input";
 import { Button } from "@/components/ui/Button";
 import { DateInput } from "@/components/ui/DateInput";
+import { GardenPicker } from "@/components/ui/GardenPicker";
 import { MemberAvatar } from "@/components/ui/MemberAvatar";
 import { isOverdue, isDueSoon, isDueToday, isDueTomorrow, dueTier, formatDate, formatDateShort, toISODateString, taskBadgeLabel, parseTimeToMinutes, normalizeTimeTo12h, normalizeTimeTo24h } from "@/utils/dateUtils";
 import { frequencyLabel as getFreqLabel, frequencyToDays, frequencyLabelFromRule, firstFutureOccurrence } from "@/utils/scheduleUtils";
@@ -254,6 +255,7 @@ export default function TasksScreen() {
   const [llCustomDays, setLlCustomDays] = useState("");
   const [llAssignedId, setLlAssignedId] = useState<string | undefined>(undefined);
   const [llIsPersonal, setLlIsPersonal] = useState(false);
+  const [llGardenId, setLlGardenId] = useState<string | null>(null);
   const [llShowRepeatPicker, setLlShowRepeatPicker] = useState(false);
   const [llRepeatLabel, setLlRepeatLabel] = useState("");
   const [llDaysOfWeek, setLlDaysOfWeek] = useState<number[] | null>(null);
@@ -261,7 +263,7 @@ export default function TasksScreen() {
   const [llNthWeekday, setLlNthWeekday] = useState<number | null>(null);
 
   // Auto-save state for low-lift modal
-  const llInitialRef = useRef<{ title: string; notes: string; anchor: string; time: string; freq: string; days: string; assigned: string | undefined; personal?: boolean; dow?: string; nw?: number | null; nwd?: number | null } | null>(null);
+  const llInitialRef = useRef<{ title: string; notes: string; anchor: string; time: string; freq: string; days: string; assigned: string | undefined; personal?: boolean; garden?: string | null; dow?: string; nw?: number | null; nwd?: number | null } | null>(null);
   const llAutoSaveRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [llSaved, setLlSaved] = useState(false);
 
@@ -276,6 +278,7 @@ export default function TasksScreen() {
     setLlCustomDays(String(task.frequency_days));
     setLlAssignedId(task.assigned_member_id ?? undefined);
     setLlIsPersonal(task.is_personal);
+    setLlGardenId(task.garden_area_id ?? null);
     const taskDow = (task as any).days_of_week ?? null;
     const taskNw = (task as any).nth_week ?? null;
     const taskNwd = (task as any).nth_weekday ?? null;
@@ -297,6 +300,7 @@ export default function TasksScreen() {
       time: (task as any).time_of_day ?? "", freq: task.frequency_type,
       days: String(task.frequency_days), assigned: task.assigned_member_id ?? undefined,
       personal: task.is_personal,
+      garden: task.garden_area_id ?? null,
       dow: JSON.stringify(taskDow ?? []),
       nw: taskNw,
       nwd: taskNwd,
@@ -373,6 +377,7 @@ export default function TasksScreen() {
           assigned_member_id: llAssignedId ?? null,
           time_of_day: llTimeOfDay.trim() ? normalizeTimeTo24h(llTimeOfDay.trim()) : null,
           is_personal: llIsPersonal,
+          garden_area_id: llGardenId,
           days_of_week: llDaysOfWeek,
           nth_week: llNthWeek,
           nth_weekday: llNthWeekday,
@@ -384,7 +389,7 @@ export default function TasksScreen() {
       llInitialRef.current = {
         title: llTitle, notes: llNotes, anchor: llAnchorDate,
         time: normalizedTime || llTimeOfDay, freq: llFreqType, days: llCustomDays,
-        assigned: llAssignedId, personal: llIsPersonal,
+        assigned: llAssignedId, personal: llIsPersonal, garden: llGardenId,
         dow: JSON.stringify(llDaysOfWeek ?? []), nw: llNthWeek, nwd: llNthWeekday,
       };
       setLlSaved(true);
@@ -401,6 +406,7 @@ export default function TasksScreen() {
     const dirty = llTitle !== init.title || llNotes !== init.notes || llAnchorDate !== init.anchor
       || llTimeOfDay !== init.time || llFreqType !== init.freq || llCustomDays !== init.days
       || llAssignedId !== init.assigned || llIsPersonal !== init.personal
+      || llGardenId !== (init.garden ?? null)
       || JSON.stringify(llDaysOfWeek ?? []) !== (init.dow ?? "[]")
       || llNthWeek !== (init.nw ?? null)
       || llNthWeekday !== (init.nwd ?? null);
@@ -408,7 +414,7 @@ export default function TasksScreen() {
     if (llAutoSaveRef.current) clearTimeout(llAutoSaveRef.current);
     llAutoSaveRef.current = setTimeout(() => { doSaveLowLift(); }, 1000);
     return () => { if (llAutoSaveRef.current) clearTimeout(llAutoSaveRef.current); };
-  }, [llTitle, llNotes, llAnchorDate, llTimeOfDay, llFreqType, llCustomDays, llAssignedId, llIsPersonal, llDaysOfWeek, llNthWeek, llNthWeekday]);
+  }, [llTitle, llNotes, llAnchorDate, llTimeOfDay, llFreqType, llCustomDays, llAssignedId, llIsPersonal, llGardenId, llDaysOfWeek, llNthWeek, llNthWeekday]);
 
   const handleDoneLowLift = async () => {
     if (llAutoSaveRef.current) {
@@ -470,7 +476,8 @@ export default function TasksScreen() {
   const [stDueDate, setStDueDate] = useState("");
   const [stAssignedId, setStAssignedId] = useState<string | undefined>(undefined);
   const [stIsPersonal, setStIsPersonal] = useState(false);
-  const stInitialRef = useRef<{ title: string; notes: string; due: string; assigned: string | undefined; personal: boolean } | null>(null);
+  const [stGardenId, setStGardenId] = useState<string | null>(null);
+  const stInitialRef = useRef<{ title: string; notes: string; due: string; assigned: string | undefined; personal: boolean; garden: string | null } | null>(null);
   const stAutoSaveRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [stSaved, setStSaved] = useState(false);
 
@@ -497,8 +504,9 @@ export default function TasksScreen() {
     setStDueDate(task.due_date ?? "");
     setStAssignedId(task.assigned_member_id ?? undefined);
     setStIsPersonal(task.is_personal ?? false);
+    setStGardenId(task.garden_area_id ?? null);
     setStSaved(false);
-    stInitialRef.current = { title: task.title, notes: task.notes ?? "", due: task.due_date ?? "", assigned: task.assigned_member_id ?? undefined, personal: task.is_personal ?? false };
+    stInitialRef.current = { title: task.title, notes: task.notes ?? "", due: task.due_date ?? "", assigned: task.assigned_member_id ?? undefined, personal: task.is_personal ?? false, garden: task.garden_area_id ?? null };
   };
 
   const doSavePA = async () => {
@@ -577,11 +585,11 @@ export default function TasksScreen() {
       const { supabase } = await import("@/lib/supabase");
       const { error } = await supabase
         .from("tasks")
-        .update({ title: stTitle.trim(), notes: stNotes.trim() || null, due_date: stDueDate || null, assigned_member_id: stAssignedId ?? null, is_personal: stIsPersonal })
+        .update({ title: stTitle.trim(), notes: stNotes.trim() || null, due_date: stDueDate || null, assigned_member_id: stAssignedId ?? null, is_personal: stIsPersonal, garden_area_id: stGardenId })
         .eq("id", editingStandalone.id);
       if (error) throw error;
       refetchStandalone();
-      stInitialRef.current = { title: stTitle, notes: stNotes, due: stDueDate, assigned: stAssignedId, personal: stIsPersonal };
+      stInitialRef.current = { title: stTitle, notes: stNotes, due: stDueDate, assigned: stAssignedId, personal: stIsPersonal, garden: stGardenId };
       setStSaved(true);
       setTimeout(() => setStSaved(false), 2000);
     } catch (e: any) {
@@ -592,12 +600,12 @@ export default function TasksScreen() {
   useEffect(() => {
     if (!editingStandalone || !stInitialRef.current) return;
     const init = stInitialRef.current;
-    const dirty = stTitle !== init.title || stNotes !== init.notes || stDueDate !== init.due || stAssignedId !== init.assigned || stIsPersonal !== init.personal;
+    const dirty = stTitle !== init.title || stNotes !== init.notes || stDueDate !== init.due || stAssignedId !== init.assigned || stIsPersonal !== init.personal || stGardenId !== init.garden;
     if (!dirty) return;
     if (stAutoSaveRef.current) clearTimeout(stAutoSaveRef.current);
     stAutoSaveRef.current = setTimeout(() => { doSaveStandalone(); }, 1000);
     return () => { if (stAutoSaveRef.current) clearTimeout(stAutoSaveRef.current); };
-  }, [stTitle, stNotes, stDueDate, stAssignedId, stIsPersonal]);
+  }, [stTitle, stNotes, stDueDate, stAssignedId, stIsPersonal, stGardenId]);
 
   const handleDoneStandalone = async () => {
     if (stAutoSaveRef.current) {
@@ -968,7 +976,7 @@ export default function TasksScreen() {
               numberOfLines={3}
               placeholder="Add details..."
             />
-            <DateInput label="Start / Due Date" value={llAnchorDate} onChange={setLlAnchorDate}
+            <DateInput preferToday label="Start / Due Date" value={llAnchorDate} onChange={setLlAnchorDate}
               hint="Frequency repeats from this date" />
             <Input
               label="Time of Day (optional)"
@@ -1045,6 +1053,8 @@ export default function TasksScreen() {
               />
             </View>
 
+            <GardenPicker value={llGardenId} onChange={setLlGardenId} />
+
             <Text className="text-sm font-medium text-gray-700 mb-2">Assign To</Text>
             <View className="flex-row flex-wrap gap-2 mb-4">
               {members.map((m) => (
@@ -1114,7 +1124,7 @@ export default function TasksScreen() {
               numberOfLines={3}
               placeholder="Add details..."
             />
-            <DateInput label="Due Date (optional)" value={paDueDate} onChange={setPaDueDate} />
+            <DateInput preferToday label="Due Date (optional)" value={paDueDate} onChange={setPaDueDate} />
 
             <Text className="text-sm font-medium text-gray-700 mb-2">Assign To</Text>
             <View className="flex-row flex-wrap gap-2 mb-4">
@@ -1174,12 +1184,14 @@ export default function TasksScreen() {
               numberOfLines={3}
               placeholder="Add details..."
             />
-            <DateInput label="Due Date (optional)" value={stDueDate} onChange={setStDueDate} />
+            <DateInput preferToday label="Due Date (optional)" value={stDueDate} onChange={setStDueDate} />
 
             <View className="flex-row items-center justify-between mb-4">
               <Text className="text-sm font-medium text-gray-700">Personal Task</Text>
               <Switch value={stIsPersonal} onValueChange={setStIsPersonal} />
             </View>
+
+            <GardenPicker value={stGardenId} onChange={setStGardenId} />
 
             <Text className="text-sm font-medium text-gray-700 mb-2">Assign To</Text>
             <View className="flex-row flex-wrap gap-2 mb-4">

@@ -124,6 +124,7 @@ function AddItemModal({
           </View>
 
           <DateInput
+            preferToday
             label="Due Date (optional)"
             value={dueDate}
             onChange={setDueDate}
@@ -965,7 +966,7 @@ export default function TripDetailScreen() {
               ))}
             </View>
 
-            <DateInput label="Due Date (optional)" value={taskEditDueDate} onChange={setTaskEditDueDate} />
+            <DateInput preferToday label="Due Date (optional)" value={taskEditDueDate} onChange={setTaskEditDueDate} />
 
             <Text className="text-sm font-medium text-gray-700 mb-2 mt-2">Move to Checklist</Text>
             <View className="flex-row flex-wrap gap-2 mb-6">

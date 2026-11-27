@@ -22,6 +22,7 @@ import {
   useDeleteInvite,
   useDeleteMember,
   useUpdateMemberRole,
+  useUpdateMemberBirthday,
 } from "@/hooks/useHousehold";
 import { supabase } from "@/lib/supabase";
 import { Card } from "@/components/ui/Card";
@@ -35,6 +36,27 @@ const ROLES: { label: string; value: "admin" | "editor" | "viewer" }[] = [
   { label: "Editor", value: "editor" },
   { label: "Viewer", value: "viewer" },
 ];
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+// "2000-11-22" → "Nov 22"
+function formatBirthday(iso: string | null | undefined): string | null {
+  if (!iso) return null;
+  const [, m, d] = iso.split("-").map(Number);
+  if (!m || !d) return null;
+  return `${MONTHS[m - 1]} ${d}`;
+}
+
+// "11/22" → "2000-11-22" (year is a placeholder; 2000 is a leap year so 2/29 works)
+function parseBirthday(text: string): string | null {
+  const match = text.trim().match(/^(\d{1,2})\/(\d{1,2})$/);
+  if (!match) return null;
+  const m = Number(match[1]);
+  const d = Number(match[2]);
+  const daysIn = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+  if (m < 1 || m > 12 || d < 1 || d > daysIn[m - 1]) return null;
+  return `2000-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+}
 
 const roleBadgeVariant = (role: string) => {
   if (role === "admin") return "info" as const;
@@ -177,6 +199,25 @@ export default function SettingsScreen() {
   const deleteInvite = useDeleteInvite();
   const deleteMember = useDeleteMember();
   const updateMemberRole = useUpdateMemberRole();
+  const updateMemberBirthday = useUpdateMemberBirthday();
+  const setMembers = useHouseholdStore((s) => s.setMembers);
+  const [birthdayEdit, setBirthdayEdit] = useState<{ id: string; name: string; text: string } | null>(null);
+
+  const handleSaveBirthday = async (clear = false) => {
+    if (!birthdayEdit || !household) return;
+    const birthday = clear ? null : parseBirthday(birthdayEdit.text);
+    if (!clear && !birthday) {
+      showAlert("Invalid date", "Enter the birthday as MM/DD, e.g. 11/22.");
+      return;
+    }
+    try {
+      await updateMemberBirthday.mutateAsync({ id: birthdayEdit.id, householdId: household.id, birthday });
+      setMembers(members.map((m) => (m.id === birthdayEdit.id ? { ...m, birthday } : m)));
+      setBirthdayEdit(null);
+    } catch (e: any) {
+      showAlert("Error", e.message);
+    }
+  };
 
   // Invite modal
   const [showInviteModal, setShowInviteModal] = useState(false);
@@ -332,6 +373,21 @@ export default function SettingsScreen() {
                     {m.display_name}{isMe ? " (You)" : ""}
                   </Text>
                   <Text className="text-xs text-gray-400">{m.role}</Text>
+                  <TouchableOpacity
+                    onPress={() => {
+                      const b = m.birthday ? m.birthday.split("-") : null;
+                      setBirthdayEdit({
+                        id: m.id,
+                        name: m.display_name,
+                        text: b ? `${Number(b[1])}/${Number(b[2])}` : "",
+                      });
+                    }}
+                    className="self-start mt-0.5"
+                  >
+                    <Text className="text-xs text-blue-600">
+                      🎂 {formatBirthday(m.birthday) ?? "Add birthday"}
+                    </Text>
+                  </TouchableOpacity>
                 </View>
                 {isAdmin && !isMe ? (
                   <View className="flex-row items-center gap-2">
@@ -592,6 +648,46 @@ export default function SettingsScreen() {
           <Button title="Sign Out" variant="danger" onPress={handleSignOut} />
         </Card>
       </ScrollView>
+
+      {/* Birthday Modal */}
+      <Modal
+        visible={!!birthdayEdit}
+        animationType="fade"
+        transparent
+        onRequestClose={() => setBirthdayEdit(null)}
+      >
+        <View className="flex-1 bg-black/40 items-center justify-center px-8">
+          <View className="bg-white rounded-2xl p-5 w-full max-w-[360px]">
+            <Text className="text-base font-semibold text-gray-900 mb-1">
+              {birthdayEdit?.name}'s birthday
+            </Text>
+            <Text className="text-sm text-gray-500 mb-4">
+              Bought Birthday gifts on {birthdayEdit?.name}'s list are cleared the day after.
+            </Text>
+            <TextInput
+              className="bg-white border border-gray-200 rounded-xl px-3 py-2.5 text-sm text-gray-900 mb-4"
+              value={birthdayEdit?.text ?? ""}
+              onChangeText={(text) => setBirthdayEdit((b) => (b ? { ...b, text } : b))}
+              placeholder="MM/DD"
+              placeholderTextColor="#9ca3af"
+              keyboardType="numbers-and-punctuation"
+              autoFocus
+            />
+            <Button
+              title="Save"
+              onPress={() => handleSaveBirthday()}
+              loading={updateMemberBirthday.isPending}
+              disabled={!birthdayEdit?.text.trim()}
+            />
+            <TouchableOpacity onPress={() => handleSaveBirthday(true)} className="py-2 items-center mt-1">
+              <Text className="text-red-400 text-sm">Remove birthday</Text>
+            </TouchableOpacity>
+            <TouchableOpacity onPress={() => setBirthdayEdit(null)} className="py-2 items-center">
+              <Text className="text-gray-400 text-sm">Cancel</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
 
       {/* Invite Modal */}
       <Modal

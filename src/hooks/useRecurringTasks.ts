@@ -4,7 +4,7 @@ import { calculateNextDueDate } from "@/utils/scheduleUtils";
 import { isOverdue, isDueToday, laterOfTodayOrDate } from "@/utils/dateUtils";
 import { useUndoStore } from "@/stores/undoStore";
 import { useCompletedStore } from "@/stores/completedStore";
-import { useTasks } from "@/hooks/useTasks";
+import { useTasks, withoutSwitchedOffGardens } from "@/hooks/useTasks";
 import { useFilterStore } from "@/stores/filterStore";
 import { useHouseholdStore } from "@/stores/householdStore";
 import { useAuthStore } from "@/stores/authStore";
@@ -17,12 +17,12 @@ export function useRecurringTasks(householdId: string | undefined) {
       if (!householdId) return [];
       const { data, error } = await supabase
         .from("recurring_tasks")
-        .select("*")
+        .select("*, garden_area:garden_areas(is_active)")
         .eq("household_id", householdId)
         .eq("is_active", true)
         .order("next_due_date");
       if (error) throw error;
-      return (data ?? []) as RecurringTask[];
+      return withoutSwitchedOffGardens(data as any) as RecurringTask[];
     },
     enabled: !!householdId,
   });
@@ -74,7 +74,9 @@ export function useCreateRecurringTask() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: async (
-      task: Omit<RecurringTask, "id" | "created_at" | "last_completed_at">
+      task: Omit<RecurringTask, "id" | "created_at" | "last_completed_at" | "garden_area_id"> & {
+        garden_area_id?: string | null;
+      }
     ) => {
       const { data, error } = await supabase
         .from("recurring_tasks")

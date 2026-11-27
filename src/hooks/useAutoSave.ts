@@ -50,20 +50,38 @@ export function useAutoSave<T>({
     initialRef.current = initialValue;
   }, [initialSerialized]);
 
+  // Saves run one at a time. For a new-item draft the first save is an INSERT;
+  // if a second save (debounce timer, Done/close flush, app resume) started
+  // before that INSERT returned, it wouldn't know the row exists and would
+  // insert a duplicate. Waiting for the in-flight save, then re-checking
+  // dirtiness against the freshly saved baseline, makes each save idempotent.
+  const inFlightRef = useRef<Promise<void> | null>(null);
+
   const persist = useCallback(async () => {
-    const current = valueRef.current;
-    if (canSave && !canSave(current)) return;
-    if (serialize(current) === serialize(initialRef.current)) return;
-    setSaving(true);
+    while (inFlightRef.current) {
+      try { await inFlightRef.current; } catch { /* surfaced by its own caller */ }
+    }
+    const run = (async () => {
+      const current = valueRef.current;
+      if (canSave && !canSave(current)) return;
+      if (serialize(current) === serialize(initialRef.current)) return;
+      setSaving(true);
+      try {
+        await onSave(current);
+        initialRef.current = current;
+        setSaved(true);
+        // Auto-clear the "Saved ✓" indicator after 2s. Safe to call setState after
+        // unmount in modern React.
+        setTimeout(() => setSaved(false), 2000);
+      } finally {
+        setSaving(false);
+      }
+    })();
+    inFlightRef.current = run;
     try {
-      await onSave(current);
-      initialRef.current = current;
-      setSaved(true);
-      // Auto-clear the "Saved ✓" indicator after 2s. Safe to call setState after
-      // unmount in modern React.
-      setTimeout(() => setSaved(false), 2000);
+      await run;
     } finally {
-      setSaving(false);
+      if (inFlightRef.current === run) inFlightRef.current = null;
     }
   }, [onSave, canSave]);
 

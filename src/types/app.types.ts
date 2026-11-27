@@ -35,6 +35,7 @@ export type Goal = Database["public"]["Tables"]["goals"]["Row"];
 export type GoalUpdate = Database["public"]["Tables"]["goal_updates"]["Row"];
 export type Gift = Database["public"]["Tables"]["gifts"]["Row"];
 export type GiftPriority = NonNullable<Gift["priority"]>;
+export type GiftHoliday = "birthday" | "christmas" | "anniversary" | "other";
 
 export type ProjectStatus = Project["status"];
 export type ProjectPriority = Project["priority"];

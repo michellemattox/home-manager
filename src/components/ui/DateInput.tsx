@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from "react";
 import { View, Text, TextInput, TouchableOpacity, Platform } from "react-native";
 import { format } from "date-fns";
+import { getTodayPT } from "@/utils/dateUtils";
 
 function isoToDisplay(iso: string): string {
   if (!iso) return "";
@@ -23,11 +24,28 @@ interface DateInputProps {
   onChange: (iso: string) => void;
   error?: string;
   hint?: string;
+  /**
+   * Task date fields: when the user taps into the field or opens the calendar
+   * and the date is empty or already past, fill in today (PT) so the calendar
+   * opens on today rather than on a stale month. Future dates are left alone.
+   */
+  preferToday?: boolean;
 }
 
-export function DateInput({ label, value, onChange, error, hint }: DateInputProps) {
+export function DateInput({ label, value, onChange, error, hint, preferToday }: DateInputProps) {
   const [text, setText] = useState(() => (value ? isoToDisplay(value) : ""));
   const [showNativePicker, setShowNativePicker] = useState(false);
+
+  // Returns the date the picker should open on (today when snapped).
+  const snapToToday = (): string => {
+    if (!preferToday) return value;
+    const today = getTodayPT();
+    if (!value || value < today) {
+      onChange(today);
+      return today;
+    }
+    return value;
+  };
 
   useEffect(() => {
     setText(value ? isoToDisplay(value) : "");
@@ -60,13 +78,14 @@ export function DateInput({ label, value, onChange, error, hint }: DateInputProp
           placeholder="MM/DD/YYYY"
           value={text}
           onChangeText={handleTextChange}
+          onFocus={() => { snapToToday(); }}
           onBlur={handleBlur}
           keyboardType="numbers-and-punctuation"
         />
         {Platform.OS === "web" ? (
-          <WebCalendarButton value={value} onChange={(iso) => { onChange(iso); }} />
+          <WebCalendarButton value={value} onChange={(iso) => { onChange(iso); }} onBeforeOpen={snapToToday} />
         ) : (
-          <TouchableOpacity onPress={() => setShowNativePicker(true)} className="ml-2 p-1">
+          <TouchableOpacity onPress={() => { snapToToday(); setShowNativePicker(true); }} className="ml-2 p-1">
             <Text className="text-xl">📅</Text>
           </TouchableOpacity>
         )}
@@ -90,9 +109,12 @@ export function DateInput({ label, value, onChange, error, hint }: DateInputProp
 function WebCalendarButton({
   value,
   onChange,
+  onBeforeOpen,
 }: {
   value: string;
   onChange: (iso: string) => void;
+  /** Returns the date the picker should open on. */
+  onBeforeOpen?: () => string;
 }) {
   const inputRef = React.useRef<any>(null);
   return (
@@ -101,6 +123,10 @@ function WebCalendarButton({
         className="ml-2 p-1"
         onPress={() => {
           if (inputRef.current) {
+            // Set the hidden input directly: React won't have re-rendered with
+            // a date snapped to today before showPicker() reads it.
+            const openOn = onBeforeOpen?.();
+            if (openOn) inputRef.current.value = openOn;
             inputRef.current.showPicker?.();
             inputRef.current.click?.();
           }

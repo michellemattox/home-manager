@@ -115,6 +115,7 @@ function AddItemModal({
           </View>
 
           <DateInput
+            preferToday
             label="Due Date (optional)"
             value={dueDate}
             onChange={setDueDate}

@@ -95,12 +95,14 @@ async function fetchAllItems(householdId: string, today: string): Promise<Remind
   // 1. Recurring tasks — due tomorrow or earlier
   const { data: recurringTasks } = await supabase
     .from("recurring_tasks")
-    .select("id, title, next_due_date, household_id, assigned_member_id, time_of_day, is_personal")
+    .select("id, title, next_due_date, household_id, assigned_member_id, time_of_day, is_personal, garden_area:garden_areas(is_active)")
     .eq("is_active", true)
     .eq("household_id", householdId)
     .lte("next_due_date", tomorrow);
 
   for (const t of recurringTasks ?? []) {
+    // Tasks linked to a switched-off garden stay silent (migration 064)
+    if ((t as any).garden_area?.is_active === false) continue;
     const b = bucketFor(t.next_due_date, today, tomorrow);
     if (!b) continue;
     items.push({
@@ -118,13 +120,14 @@ async function fetchAllItems(householdId: string, today: string): Promise<Remind
   // 2. One-off tasks — due tomorrow or earlier, not completed
   const { data: oneOffTasks } = await supabase
     .from("tasks")
-    .select("id, title, due_date, due_time, assigned_member_id, is_personal, household_id")
+    .select("id, title, due_date, due_time, assigned_member_id, is_personal, household_id, garden_area:garden_areas(is_active)")
     .eq("household_id", householdId)
     .eq("is_completed", false)
     .not("due_date", "is", null)
     .lte("due_date", tomorrow);
 
   for (const t of oneOffTasks ?? []) {
+    if ((t as any).garden_area?.is_active === false) continue;
     const b = bucketFor(t.due_date!, today, tomorrow);
     if (!b) continue;
     items.push({

@@ -467,6 +467,7 @@ export default function HomeScreen() {
     const rainDates = significantRainDates(gardenWeather);
     const hot = isHotRecently(gardenWeather, todayW);
     return gardenAreas
+      .filter((a) => a.is_active !== false) // switched-off gardens fall silent
       .map((a) => {
         const dates = wateringLogs.filter((l) => (l as any).area_id === a.id).map((l) => l.water_date);
         return { area: a, status: computeWaterStatus(dates, rainDates, hot, todayW) };

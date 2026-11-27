@@ -225,6 +225,34 @@ export function useUpdateMemberRole() {
   });
 }
 
+// Birthday drives the gift auto-clear (migration 064): bought "Birthday" gifts on
+// that member's list are deleted the day after. Only month/day matter, so it's
+// stored on a placeholder year 2000 (a leap year, so 02/29 is valid).
+// The members list in householdStore is loaded once at login, so the caller
+// patches the store too.
+export function useUpdateMemberBirthday() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({
+      id,
+      householdId,
+      birthday,
+    }: {
+      id: string;
+      householdId: string;
+      birthday: string | null;
+    }) => {
+      const { error } = await supabase
+        .from("household_members")
+        .update({ birthday })
+        .eq("id", id);
+      if (error) throw error;
+    },
+    onSuccess: (_, { householdId }) =>
+      qc.invalidateQueries({ queryKey: ["household_members", householdId] }),
+  });
+}
+
 export function useAcceptInvite() {
   return useMutation({
     mutationFn: async ({

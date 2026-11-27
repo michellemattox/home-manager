@@ -24,7 +24,7 @@ import {
   useMarkGiftSetBought,
   useMoveGiftSetToList,
   useDeleteGift,
-  useClearGiftTotals,
+  useClearGiftHolidays,
 } from "@/hooks/useGifts";
 import { Card } from "@/components/ui/Card";
 import { Badge } from "@/components/ui/Badge";
@@ -33,7 +33,7 @@ import { SearchBar } from "@/components/ui/SearchBar";
 import { matchesQuery } from "@/utils/searchUtils";
 import { showAlert, showConfirm } from "@/lib/alert";
 import { formatDateSlash } from "@/utils/dateUtils";
-import type { Gift, GiftPriority } from "@/types/app.types";
+import type { Gift, GiftHoliday, GiftPriority } from "@/types/app.types";
 import { AppHeader } from "@/components/ui/AppHeader";
 
 import type { GiftSortMode } from "@/stores/giftFilterStore";
@@ -47,6 +47,24 @@ const PRIORITY_OPTIONS: { label: string; value: GiftPriority }[] = [
   { label: "Medium", value: "medium" },
   { label: "Low", value: "low" },
 ];
+
+// Occasion picked when a person-list gift is marked Bought. Clearing a holiday
+// (manually, or automatically the day after — see migration 064) deletes those
+// bought gifts. The shared Home list never gets a holiday.
+const HOLIDAY_OPTIONS: { label: string; value: GiftHoliday; emoji: string }[] = [
+  { label: "Birthday", value: "birthday", emoji: "🎂" },
+  { label: "Christmas", value: "christmas", emoji: "🎄" },
+  { label: "Anniversary", value: "anniversary", emoji: "💍" },
+  { label: "Other", value: "other", emoji: "🎁" },
+];
+const HOLIDAY_LABEL: Record<GiftHoliday, string> = {
+  birthday: "Birthday",
+  christmas: "Christmas",
+  anniversary: "Anniversary",
+  other: "Other",
+};
+// Clear-modal key for bought items with no holiday (Home list + untagged).
+const UNTAGGED_KEY = "__untagged__";
 
 const PRIORITY_RANK: Record<GiftPriority, number> = { high: 0, medium: 1, low: 2 };
 const PRIORITY_VARIANT: Record<GiftPriority, "danger" | "warning" | "info"> = {
@@ -316,7 +334,10 @@ function GiftCard({
       {showBought && (
         <View className="mt-2">
           <Badge
-            label={buyerName ? `✓ Bought by ${buyerName}` : "✓ Bought"}
+            label={
+              (buyerName ? `✓ Bought by ${buyerName}` : "✓ Bought") +
+              (gift.holiday ? ` · ${HOLIDAY_LABEL[gift.holiday as GiftHoliday]}` : "")
+            }
             variant="success"
             size="sm"
           />
@@ -372,7 +393,7 @@ export default function GiftsScreen() {
   const markSetBought = useMarkGiftSetBought();
   const moveGiftSet = useMoveGiftSetToList();
   const deleteGift = useDeleteGift();
-  const clearTotals = useClearGiftTotals();
+  const clearHolidays = useClearGiftHolidays();
 
   // Filter / sort state — recipient + sort + panel state persist across sessions;
   // search query is intentionally session-only (cleared on app close).
@@ -394,6 +415,17 @@ export default function GiftsScreen() {
     count: number;
   } | null>(null);
 
+  // Holiday pop-up shown when a person-list gift (or set) is marked Bought.
+  const [holidayPrompt, setHolidayPrompt] = useState<
+    | { kind: "one"; gift: Gift }
+    | { kind: "set"; setName: string; recipientId: string; count: number }
+    | null
+  >(null);
+
+  // Clear modal: which holidays to clear (multi-select).
+  const [showClearModal, setShowClearModal] = useState(false);
+  const [clearSelection, setClearSelection] = useState<string[]>([]);
+
   // New gift modal
   const [showNewModal, setShowNewModal] = useState(false);
   const [newName, setNewName] = useState("");
@@ -406,13 +438,16 @@ export default function GiftsScreen() {
   const [newSize, setNewSize] = useState("");
   const [newLink, setNewLink] = useState("");
   const [newSetName, setNewSetName] = useState("");
-  const [newGiftDraftId, setNewGiftDraftId] = useState<string | null>(null);
+  // Id of the row the new-gift draft was inserted as. A ref (not state) so the
+  // very next save sees it synchronously — with state, a save that fired before
+  // the re-render still saw null and inserted a second copy of the gift.
+  const newGiftDraftIdRef = useRef<string | null>(null);
 
   // Auto-save: create draft once name is non-empty, then update that row as user edits.
   const newGiftAutosave = useAutoSave({
     enabled: showNewModal && !!household && !!currentMember,
-    value: { newName, newDate, newPriority, newRecipient, newStore, newPrice, newColor, newSize, newLink, newSetName, newGiftDraftId },
-    initialValue: { newName: "", newDate: "", newPriority: null as GiftPriority | null, newRecipient: null as string | null, newStore: "", newPrice: "", newColor: "", newSize: "", newLink: "", newSetName: "", newGiftDraftId: null as string | null },
+    value: { newName, newDate, newPriority, newRecipient, newStore, newPrice, newColor, newSize, newLink, newSetName },
+    initialValue: { newName: "", newDate: "", newPriority: null as GiftPriority | null, newRecipient: null as string | null, newStore: "", newPrice: "", newColor: "", newSize: "", newLink: "", newSetName: "" },
     canSave: (v) => (v.newName.trim().length > 0) && !!household && !!currentMember,
     onSave: async (v) => {
       if (!household || !currentMember) return;
@@ -428,9 +463,10 @@ export default function GiftsScreen() {
         link: v.newLink.trim() ? normalizeUrl(v.newLink) : null,
         set_name: v.newSetName.trim() || null,
       } as const;
-      if (v.newGiftDraftId) {
+      const draftId = newGiftDraftIdRef.current;
+      if (draftId) {
         await updateGift.mutateAsync({
-          id: v.newGiftDraftId,
+          id: draftId,
           householdId: household.id,
           updates: { ...payload, recipient_member_id: recipientId } as any,
         });
@@ -441,7 +477,7 @@ export default function GiftsScreen() {
           added_by_member_id: currentMember.id,
           ...payload,
         });
-        setNewGiftDraftId((created as any).id);
+        newGiftDraftIdRef.current = (created as any).id;
       }
     },
   });
@@ -465,11 +501,12 @@ export default function GiftsScreen() {
   const [editSize, setEditSize] = useState("");
   const [editLink, setEditLink] = useState("");
   const [editSetName, setEditSetName] = useState("");
-  const giftEditInitialRef = useRef({ name: "", date: "", priority: null as GiftPriority | null, store: "", price: "", color: "", size: "", link: "", setName: "" });
+  const [editHoliday, setEditHoliday] = useState<GiftHoliday | null>(null);
+  const giftEditInitialRef = useRef({ name: "", date: "", priority: null as GiftPriority | null, store: "", price: "", color: "", size: "", link: "", setName: "", holiday: null as GiftHoliday | null });
 
   const giftEditAutosave = useAutoSave({
     enabled: !!editingGift && !!household,
-    value: { name: editName, date: editDate, priority: editPriority, store: editStore, price: editPrice, color: editColor, size: editSize, link: editLink, setName: editSetName },
+    value: { name: editName, date: editDate, priority: editPriority, store: editStore, price: editPrice, color: editColor, size: editSize, link: editLink, setName: editSetName, holiday: editHoliday },
     initialValue: giftEditInitialRef.current,
     canSave: (_v) => true,
     onSave: async (v) => {
@@ -487,6 +524,7 @@ export default function GiftsScreen() {
           size: v.size.trim() || null,
           link: v.link.trim() ? normalizeUrl(v.link) : null,
           set_name: v.setName.trim() || null,
+          holiday: v.holiday,
         },
       });
     },
@@ -503,7 +541,7 @@ export default function GiftsScreen() {
     setNewSize("");
     setNewLink("");
     setNewSetName("");
-    setNewGiftDraftId(null);
+    newGiftDraftIdRef.current = null;
   };
 
   // Running total for current user (what they've spent across all recipients,
@@ -519,6 +557,20 @@ export default function GiftsScreen() {
           g.price != null
       )
       .reduce((sum, g) => sum + Number(g.price), 0);
+  }, [gifts, currentMember]);
+
+  // The current user's running total split by holiday (UNTAGGED_KEY = no holiday,
+  // which includes the Home list). Drives the breakdown line and Clear modal.
+  const myTotalsByHoliday = useMemo(() => {
+    const out: Record<string, number> = {};
+    if (!currentMember) return out;
+    for (const g of gifts) {
+      if (!g.bought || g.bought_by_member_id !== currentMember.id) continue;
+      if (g.totals_cleared_at != null || g.price == null) continue;
+      const key = g.holiday ?? UNTAGGED_KEY;
+      out[key] = (out[key] ?? 0) + Number(g.price);
+    }
+    return out;
   }, [gifts, currentMember]);
 
   // Apply recipient filter (HOME_LIST_ID matches gifts with null recipient) + search
@@ -690,6 +742,7 @@ export default function GiftsScreen() {
       size: gift.size ?? "",
       link: gift.link ?? "",
       setName: gift.set_name ?? "",
+      holiday: (gift.holiday as GiftHoliday | null) ?? null,
     };
     giftEditInitialRef.current = initial;
     setEditingGift(gift);
@@ -703,6 +756,7 @@ export default function GiftsScreen() {
     setEditSize(initial.size);
     setEditLink(initial.link);
     setEditSetName(initial.setName);
+    setEditHoliday(initial.holiday);
   };
 
   const handleSaveEdit = async () => {
@@ -805,6 +859,11 @@ export default function GiftsScreen() {
 
   const handleMarkBought = async (gift: Gift, bought: boolean) => {
     if (!household || !currentMember) return;
+    // Person-list gifts ask which holiday they're for first; Home list doesn't.
+    if (bought && gift.recipient_member_id != null) {
+      setHolidayPrompt({ kind: "one", gift });
+      return;
+    }
     try {
       await markBought.mutateAsync({
         id: gift.id,
@@ -817,9 +876,47 @@ export default function GiftsScreen() {
     }
   };
 
+  const handlePickHoliday = async (holiday: GiftHoliday) => {
+    if (!holidayPrompt || !household || !currentMember) return;
+    const p = holidayPrompt;
+    setHolidayPrompt(null);
+    try {
+      if (p.kind === "set") {
+        await markSetBought.mutateAsync({
+          householdId: household.id,
+          recipientMemberId: p.recipientId,
+          setName: p.setName,
+          buyerId: currentMember.id,
+          bought: true,
+          holiday,
+        });
+      } else {
+        await markBought.mutateAsync({
+          id: p.gift.id,
+          householdId: household.id,
+          buyerId: currentMember.id,
+          bought: true,
+          holiday,
+        });
+      }
+    } catch (e: any) {
+      showAlert("Error", e.message);
+    }
+  };
+
   const handleConfirmSetBought = async (scope: "all" | "one") => {
     if (!setBoughtPrompt || !household || !currentMember) return;
     const p = setBoughtPrompt;
+    // Marking a person-list set bought → ask for the holiday next.
+    if (p.bought && p.recipientId != null) {
+      setSetBoughtPrompt(null);
+      setHolidayPrompt(
+        scope === "all"
+          ? { kind: "set", setName: p.setName, recipientId: p.recipientId, count: p.count }
+          : { kind: "one", gift: p.gift }
+      );
+      return;
+    }
     try {
       if (scope === "all") {
         await markSetBought.mutateAsync({
@@ -866,12 +963,44 @@ export default function GiftsScreen() {
     );
   };
 
-  const handleClearTotals = () => {
-    if (!household) return;
+  const openClearModal = () => {
+    setClearSelection([]);
+    setShowClearModal(true);
+  };
+
+  const toggleClearSelection = (key: string) =>
+    setClearSelection((prev) =>
+      prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]
+    );
+
+  const handleConfirmClear = () => {
+    if (!household || clearSelection.length === 0) return;
+    const holidays = clearSelection.filter((k) => k !== UNTAGGED_KEY) as GiftHoliday[];
+    const includeUntagged = clearSelection.includes(UNTAGGED_KEY);
+    const names = [
+      ...holidays.map((h) => HOLIDAY_LABEL[h]),
+      ...(includeUntagged ? ["No holiday / Home list"] : []),
+    ].join(", ");
+    const detail = [
+      holidays.length > 0
+        ? "Bought gifts for these holidays will be deleted from everyone's lists and removed from both totals."
+        : null,
+      includeUntagged
+        ? "Bought items with no holiday (including the Home list) are zeroed from the totals but stay on the lists."
+        : null,
+    ]
+      .filter(Boolean)
+      .join(" ");
     showConfirm(
-      "Clear totals?",
-      "This zeroes the running totals for both users. Gift items stay on the lists.",
-      () => clearTotals.mutate(household.id),
+      `Clear ${names}?`,
+      detail,
+      () => {
+        clearHolidays.mutate(
+          { householdId: household.id, holidays, includeUntagged },
+          { onError: (e: any) => showAlert("Error", e.message) }
+        );
+        setShowClearModal(false);
+      },
       true
     );
   };
@@ -913,12 +1042,24 @@ export default function GiftsScreen() {
               <Text className="text-xl font-bold text-gray-900 mt-1">
                 ${myRunningTotal.toFixed(2)}
               </Text>
+              {Object.keys(myTotalsByHoliday).length > 0 && (
+                <Text className="text-xs text-gray-500 mt-0.5">
+                  {[
+                    ...HOLIDAY_OPTIONS.filter((o) => myTotalsByHoliday[o.value] != null).map(
+                      (o) => `${o.emoji} $${myTotalsByHoliday[o.value].toFixed(2)}`
+                    ),
+                    ...(myTotalsByHoliday[UNTAGGED_KEY] != null
+                      ? [`No holiday $${myTotalsByHoliday[UNTAGGED_KEY].toFixed(2)}`]
+                      : []),
+                  ].join(" · ")}
+                </Text>
+              )}
             </View>
             <TouchableOpacity
-              onPress={handleClearTotals}
+              onPress={openClearModal}
               className="px-3 py-1.5 rounded-full bg-white border border-gray-200"
             >
-              <Text className="text-xs font-semibold text-gray-700">Clear Totals</Text>
+              <Text className="text-xs font-semibold text-gray-700">Clear</Text>
             </TouchableOpacity>
           </Card>
         </View>
@@ -1165,6 +1306,102 @@ export default function GiftsScreen() {
         </View>
       </Modal>
 
+      {/* ── Holiday pop-up (marking a person-list gift bought) ────────────── */}
+      <Modal
+        visible={!!holidayPrompt}
+        animationType="fade"
+        transparent
+        onRequestClose={() => setHolidayPrompt(null)}
+      >
+        <View className="flex-1 bg-black/40 items-center justify-center px-8">
+          <View className="bg-white rounded-2xl p-5 w-full max-w-[360px]">
+            <Text className="text-base font-semibold text-gray-900 mb-1">
+              What's it for?
+            </Text>
+            <Text className="text-sm text-gray-500 mb-4">
+              {holidayPrompt?.kind === "set"
+                ? `Pick the holiday for the set of ${holidayPrompt.count}.`
+                : "Pick the holiday this gift is for."}{" "}
+              It's cleared off the list after that holiday.
+            </Text>
+            {HOLIDAY_OPTIONS.map((o) => (
+              <TouchableOpacity
+                key={o.value}
+                onPress={() => handlePickHoliday(o.value)}
+                className="bg-white border border-gray-200 rounded-xl py-3 items-center mb-2"
+              >
+                <Text className="text-gray-800 text-sm font-semibold">
+                  {o.emoji} {o.label}
+                </Text>
+              </TouchableOpacity>
+            ))}
+            <TouchableOpacity onPress={() => setHolidayPrompt(null)} className="py-2 items-center">
+              <Text className="text-gray-400 text-sm">Cancel</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+
+      {/* ── Clear modal (pick one or more holidays) ─────────────────────────── */}
+      <Modal
+        visible={showClearModal}
+        animationType="fade"
+        transparent
+        onRequestClose={() => setShowClearModal(false)}
+      >
+        <View className="flex-1 bg-black/40 items-center justify-center px-8">
+          <View className="bg-white rounded-2xl p-5 w-full max-w-[360px]">
+            <Text className="text-base font-semibold text-gray-900 mb-1">
+              Which holidays do you want to clear?
+            </Text>
+            <Text className="text-sm text-gray-500 mb-4">
+              Select one or more. Bought gifts for those holidays are deleted from
+              the lists and their amounts drop off both totals.
+            </Text>
+            {[
+              ...HOLIDAY_OPTIONS.map((o) => ({ key: o.value as string, label: `${o.emoji} ${o.label}` })),
+              { key: UNTAGGED_KEY, label: "No holiday / Home list" },
+            ].map(({ key, label }) => {
+              const active = clearSelection.includes(key);
+              const amt = myTotalsByHoliday[key];
+              return (
+                <TouchableOpacity
+                  key={key}
+                  onPress={() => toggleClearSelection(key)}
+                  className={`flex-row items-center justify-between rounded-xl px-4 py-3 mb-2 border ${
+                    active ? "bg-blue-50 border-blue-500" : "bg-white border-gray-200"
+                  }`}
+                >
+                  <Text className={`text-sm font-semibold ${active ? "text-blue-700" : "text-gray-800"}`}>
+                    {active ? "☑" : "☐"}  {label}
+                  </Text>
+                  {amt != null && (
+                    <Text className="text-xs text-gray-500">yours ${amt.toFixed(2)}</Text>
+                  )}
+                </TouchableOpacity>
+              );
+            })}
+            <Text className="text-xs text-gray-400 mb-3">
+              "No holiday / Home list" only zeroes the totals — those items stay on the lists.
+            </Text>
+            <TouchableOpacity
+              onPress={handleConfirmClear}
+              disabled={clearSelection.length === 0 || clearHolidays.isPending}
+              className={`rounded-xl py-3 items-center mb-2 ${
+                clearSelection.length === 0 ? "bg-gray-300" : "bg-red-600"
+              }`}
+            >
+              <Text className="text-white text-sm font-semibold">
+                {clearHolidays.isPending ? "Clearing…" : "Clear selected"}
+              </Text>
+            </TouchableOpacity>
+            <TouchableOpacity onPress={() => setShowClearModal(false)} className="py-2 items-center">
+              <Text className="text-gray-400 text-sm">Cancel</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+
       {/* ── New Gift Modal ────────────────────────────────────────────────── */}
       <Modal
         visible={showNewModal}
@@ -1338,6 +1575,37 @@ export default function GiftsScreen() {
               setName_={editSetName} setSetName={setEditSetName}
               setSuggestions={editSetSuggestions}
             />
+
+            {/* Holiday — only for bought person-list gifts, and never shown to
+                the recipient (it would give the surprise away). */}
+            {editingGift?.bought &&
+              editRecipient !== HOME_LIST_ID &&
+              editingGift.recipient_member_id !== currentMember?.id && (
+                <>
+                  <Text className="text-sm font-medium text-gray-700 mb-2 mt-2">Holiday</Text>
+                  <View className="flex-row flex-wrap gap-2 mb-1">
+                    {HOLIDAY_OPTIONS.map((o) => {
+                      const active = editHoliday === o.value;
+                      return (
+                        <TouchableOpacity
+                          key={o.value}
+                          onPress={() => setEditHoliday(active ? null : o.value)}
+                          className={`px-3 py-1.5 rounded-full border ${
+                            active ? "bg-blue-600 border-blue-600" : "bg-white border-gray-200"
+                          }`}
+                        >
+                          <Text className={`text-sm font-medium ${active ? "text-white" : "text-gray-700"}`}>
+                            {o.emoji} {o.label}
+                          </Text>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </View>
+                  <Text className="text-xs text-gray-400 mb-4">
+                    Bought gifts are deleted after their holiday. Leave blank to keep it.
+                  </Text>
+                </>
+              )}
           </ScrollView>
         </SafeAreaView>
       </Modal>
