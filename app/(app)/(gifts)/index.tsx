@@ -1563,26 +1563,13 @@ export default function GiftsScreen() {
               Move this gift to a different list if it was added to the wrong one.
             </Text>
 
-            <GiftFormFields
-              name={editName} setName={setEditName}
-              giftDate={editDate} setGiftDate={setEditDate}
-              priority={editPriority} setPriority={setEditPriority}
-              store={editStore} setStore={setEditStore}
-              price={editPrice} setPrice={setEditPrice}
-              color={editColor} setColor={setEditColor}
-              size={editSize} setSize={setEditSize}
-              link={editLink} setLink={setEditLink}
-              setName_={editSetName} setSetName={setEditSetName}
-              setSuggestions={editSetSuggestions}
-            />
-
             {/* Holiday — only for bought person-list gifts, and never shown to
                 the recipient (it would give the surprise away). */}
             {editingGift?.bought &&
               editRecipient !== HOME_LIST_ID &&
               editingGift.recipient_member_id !== currentMember?.id && (
                 <>
-                  <Text className="text-sm font-medium text-gray-700 mb-2 mt-2">Holiday</Text>
+                  <Text className="text-sm font-medium text-gray-700 mb-2">Bought for</Text>
                   <View className="flex-row flex-wrap gap-2 mb-1">
                     {HOLIDAY_OPTIONS.map((o) => {
                       const active = editHoliday === o.value;
@@ -1606,6 +1593,20 @@ export default function GiftsScreen() {
                   </Text>
                 </>
               )}
+
+            <GiftFormFields
+              name={editName} setName={setEditName}
+              giftDate={editDate} setGiftDate={setEditDate}
+              priority={editPriority} setPriority={setEditPriority}
+              store={editStore} setStore={setEditStore}
+              price={editPrice} setPrice={setEditPrice}
+              color={editColor} setColor={setEditColor}
+              size={editSize} setSize={setEditSize}
+              link={editLink} setLink={setEditLink}
+              setName_={editSetName} setSetName={setEditSetName}
+              setSuggestions={editSetSuggestions}
+            />
+
           </ScrollView>
         </SafeAreaView>
       </Modal>
