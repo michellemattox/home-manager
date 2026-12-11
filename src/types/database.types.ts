@@ -1225,6 +1225,120 @@ export type Database = {
           },
         ]
       }
+      gift_alerts: {
+        Row: {
+          changes: string[]
+          created_at: string | null
+          dismissed_at: string | null
+          gift_id: string | null
+          gift_name: string | null
+          household_id: string
+          id: string
+          kind: string
+          member_id: string
+        }
+        Insert: {
+          changes?: string[]
+          created_at?: string | null
+          dismissed_at?: string | null
+          gift_id?: string | null
+          gift_name?: string | null
+          household_id: string
+          id?: string
+          kind: string
+          member_id: string
+        }
+        Update: {
+          changes?: string[]
+          created_at?: string | null
+          dismissed_at?: string | null
+          gift_id?: string | null
+          gift_name?: string | null
+          household_id?: string
+          id?: string
+          kind?: string
+          member_id?: string
+        }
+        Relationships: []
+      }
+      gift_budgets: {
+        Row: {
+          amount: number
+          created_at: string | null
+          holiday: string
+          household_id: string
+          id: string
+          member_id: string
+          updated_at: string | null
+        }
+        Insert: {
+          amount: number
+          created_at?: string | null
+          holiday: string
+          household_id: string
+          id?: string
+          member_id: string
+          updated_at?: string | null
+        }
+        Update: {
+          amount?: number
+          created_at?: string | null
+          holiday?: string
+          household_id?: string
+          id?: string
+          member_id?: string
+          updated_at?: string | null
+        }
+        Relationships: []
+      }
+      gift_purchases: {
+        Row: {
+          bought_at: string
+          buyer_member_id: string
+          cleared_at: string | null
+          created_at: string | null
+          gift_id: string | null
+          gift_name: string | null
+          gift_price: number | null
+          holiday: string | null
+          household_id: string
+          id: string
+          received_at: string | null
+          recipient_member_id: string | null
+          set_name: string | null
+        }
+        Insert: {
+          bought_at?: string
+          buyer_member_id: string
+          cleared_at?: string | null
+          created_at?: string | null
+          gift_id?: string | null
+          gift_name?: string | null
+          gift_price?: number | null
+          holiday?: string | null
+          household_id: string
+          id?: string
+          received_at?: string | null
+          recipient_member_id?: string | null
+          set_name?: string | null
+        }
+        Update: {
+          bought_at?: string
+          buyer_member_id?: string
+          cleared_at?: string | null
+          created_at?: string | null
+          gift_id?: string | null
+          gift_name?: string | null
+          gift_price?: number | null
+          holiday?: string | null
+          household_id?: string
+          id?: string
+          received_at?: string | null
+          recipient_member_id?: string | null
+          set_name?: string | null
+        }
+        Relationships: []
+      }
       goal_updates: {
         Row: {
           author_id: string | null

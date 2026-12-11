@@ -76,7 +76,19 @@ export function useGlobalRealtime(householdId: string | undefined) {
 
       // ── Gifts ────────────────────────────────────────────────────────────────
       .on("postgres_changes", { event: "*", schema: "public", table: "gifts", filter: hf },
-        () => qc.invalidateQueries({ queryKey: ["gifts", householdId] }))
+        () => {
+          qc.invalidateQueries({ queryKey: ["gifts", householdId] });
+          // Edits/deletes refresh the buyer's purchase snapshot and may create alerts.
+          qc.invalidateQueries({ queryKey: ["gift_purchases", householdId] });
+          qc.invalidateQueries({ queryKey: ["gift_alerts", householdId] });
+        })
+      // Private per-member rows — RLS means each user only receives their own.
+      .on("postgres_changes", { event: "*", schema: "public", table: "gift_purchases", filter: hf },
+        () => qc.invalidateQueries({ queryKey: ["gift_purchases", householdId] }))
+      .on("postgres_changes", { event: "*", schema: "public", table: "gift_alerts", filter: hf },
+        () => qc.invalidateQueries({ queryKey: ["gift_alerts", householdId] }))
+      .on("postgres_changes", { event: "*", schema: "public", table: "gift_budgets", filter: hf },
+        () => qc.invalidateQueries({ queryKey: ["gift_budgets", householdId] }))
 
       // ── Checklist items ───────────────────────────────────────────────────────
       .on("postgres_changes", { event: "*", schema: "public", table: "project_tasks" },

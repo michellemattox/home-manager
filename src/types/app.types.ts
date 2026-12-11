@@ -379,3 +379,49 @@ export interface FosterWeightLog {
   logged_by_member_id: string | null;
   created_at: string;
 }
+
+// ── Private gift purchases / alerts / budgets (migration 066) ────────────────
+// Hand-written until database.types.ts is regenerated.
+
+/** One member's private "I bought this" record for a person-list gift. */
+export interface GiftPurchase {
+  id: string;
+  household_id: string;
+  /** null once the gift has been deleted — the snapshot fields below remain. */
+  gift_id: string | null;
+  buyer_member_id: string;
+  holiday: GiftHoliday | null;
+  bought_at: string;
+  received_at: string | null;
+  /** Set by Clear: hides it from the buyer's sections and total. */
+  cleared_at: string | null;
+  gift_name: string | null;
+  gift_price: number | null;
+  recipient_member_id: string | null;
+  set_name: string | null;
+  created_at: string;
+}
+
+/** Told to a buyer when someone else edits or deletes a gift they bought. */
+export interface GiftAlert {
+  id: string;
+  household_id: string;
+  member_id: string;
+  gift_id: string | null;
+  gift_name: string | null;
+  kind: "modified" | "deleted";
+  changes: string[];
+  created_at: string;
+  dismissed_at: string | null;
+}
+
+/** A member's private budget for one holiday. */
+export interface GiftBudget {
+  id: string;
+  household_id: string;
+  member_id: string;
+  holiday: GiftHoliday;
+  amount: number;
+  created_at: string;
+  updated_at: string;
+}

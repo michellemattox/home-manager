@@ -25,6 +25,15 @@ import {
   useMoveGiftSetToList,
   useDeleteGift,
   useClearGiftHolidays,
+  useMyGiftPurchases,
+  useBuyGifts,
+  useUnbuyGifts,
+  useUpdateGiftPurchase,
+  useGiftAlerts,
+  useDismissGiftAlerts,
+  useGiftBudgets,
+  useUpsertGiftBudget,
+  useDeleteGiftBudget,
 } from "@/hooks/useGifts";
 import { Card } from "@/components/ui/Card";
 import { Badge } from "@/components/ui/Badge";
@@ -33,7 +42,7 @@ import { SearchBar } from "@/components/ui/SearchBar";
 import { matchesQuery } from "@/utils/searchUtils";
 import { showAlert, showConfirm } from "@/lib/alert";
 import { formatDateSlash } from "@/utils/dateUtils";
-import type { Gift, GiftHoliday, GiftPriority } from "@/types/app.types";
+import type { Gift, GiftAlert, GiftHoliday, GiftPriority, GiftPurchase } from "@/types/app.types";
 import { AppHeader } from "@/components/ui/AppHeader";
 
 import type { GiftSortMode } from "@/stores/giftFilterStore";
@@ -48,9 +57,10 @@ const PRIORITY_OPTIONS: { label: string; value: GiftPriority }[] = [
   { label: "Low", value: "low" },
 ];
 
-// Occasion picked when a person-list gift is marked Bought. Clearing a holiday
-// (manually, or automatically the day after — see migration 064) deletes those
-// bought gifts. The shared Home list never gets a holiday.
+// Occasion picked when a person-list gift is marked Bought (stored on your private
+// gift_purchases row, migration 066). Clear removes them from YOUR view/total;
+// the nightly auto-clear deletes them from everyone's lists after the holiday.
+// The shared Home list never gets a holiday.
 const HOLIDAY_OPTIONS: { label: string; value: GiftHoliday; emoji: string }[] = [
   { label: "Birthday", value: "birthday", emoji: "🎂" },
   { label: "Christmas", value: "christmas", emoji: "🎄" },
@@ -65,6 +75,26 @@ const HOLIDAY_LABEL: Record<GiftHoliday, string> = {
 };
 // Clear-modal key for bought items with no holiday (Home list + untagged).
 const UNTAGGED_KEY = "__untagged__";
+
+// Prefix for synthetic gift ids built from a purchase whose gift was deleted.
+const ORPHAN_PREFIX = "purchase:";
+
+// Budget color: normal under 90%, orange 90%–<100%, red at 100%+.
+function budgetColorClass(spent: number, budget: number): string {
+  if (budget <= 0) return "text-gray-900";
+  const ratio = spent / budget;
+  if (ratio >= 1) return "text-red-600";
+  if (ratio >= 0.9) return "text-orange-500";
+  return "text-gray-900";
+}
+
+function alertMessage(a: GiftAlert): string {
+  const name = a.gift_name || "Untitled gift";
+  if (a.kind === "deleted") {
+    return `Your bought item "${name}" has been deleted from the list. It stays in your Bought section and total.`;
+  }
+  return `Your bought item "${name}" has been modified: ${a.changes.join("; ")}.`;
+}
 
 const PRIORITY_RANK: Record<GiftPriority, number> = { high: 0, medium: 1, low: 2 };
 const PRIORITY_VARIANT: Record<GiftPriority, "danger" | "warning" | "info"> = {
@@ -264,20 +294,28 @@ function GiftFormFields(props: {
 
 function GiftCard({
   gift,
+  purchase,
+  orphan,
   canSeeBought,
   canMarkBought,
   buyerName,
   storeHint,
   onMarkBought,
+  onToggleReceived,
   onEdit,
   onDelete,
 }: {
   gift: Gift;
+  /** The viewer's own private purchase of this gift (person lists), if any. */
+  purchase: GiftPurchase | null;
+  /** The gift was deleted from the list; this card is built from the purchase snapshot. */
+  orphan: boolean;
   canSeeBought: boolean;
   canMarkBought: boolean;
   buyerName: string | null;
   storeHint: string | null;
   onMarkBought: (gift: Gift, bought: boolean) => void;
+  onToggleReceived: (gift: Gift, received: boolean) => void;
   onEdit: (gift: Gift) => void;
   onDelete: (gift: Gift) => void;
 }) {
@@ -290,7 +328,16 @@ function GiftCard({
     }
   };
 
-  const showBought = canSeeBought && gift.bought;
+  // Home list: shared bought state (unchanged). Person lists: only the viewer's
+  // own private purchase counts — nobody else's is ever loaded.
+  const isHomeList = gift.recipient_member_id == null && !orphan;
+  const isBought = isHomeList ? gift.bought : purchase != null;
+  const showBought = isHomeList ? canSeeBought && gift.bought : purchase != null;
+  const received = purchase?.received_at != null;
+  const boughtLabel = isHomeList
+    ? (buyerName ? `✓ Bought by ${buyerName}` : "✓ Bought") +
+      (gift.holiday ? ` · ${HOLIDAY_LABEL[gift.holiday as GiftHoliday]}` : "")
+    : "✓ Bought" + (purchase?.holiday ? ` · ${HOLIDAY_LABEL[purchase.holiday]}` : "");
 
   return (
     <Card className="mb-3">
@@ -333,14 +380,15 @@ function GiftCard({
 
       {showBought && (
         <View className="mt-2">
-          <Badge
-            label={
-              (buyerName ? `✓ Bought by ${buyerName}` : "✓ Bought") +
-              (gift.holiday ? ` · ${HOLIDAY_LABEL[gift.holiday as GiftHoliday]}` : "")
-            }
-            variant="success"
-            size="sm"
-          />
+          <Badge label={boughtLabel} variant="success" size="sm" />
+        </View>
+      )}
+
+      {orphan && (
+        <View className="mt-2 bg-gray-50 border border-gray-200 rounded-xl px-3 py-2">
+          <Text className="text-xs text-gray-600">
+            ⚠️ This item was deleted from the list. It still counts toward your total.
+          </Text>
         </View>
       )}
 
@@ -351,30 +399,47 @@ function GiftCard({
       )}
 
       <View className="mt-3 pt-2 border-t border-gray-100 flex-row flex-wrap gap-2">
-        {canMarkBought && (
+        {/* In Received, the only step back is unchecking Received. */}
+        {canMarkBought && !received && (
           <TouchableOpacity
-            onPress={() => onMarkBought(gift, !gift.bought)}
+            onPress={() => onMarkBought(gift, !isBought)}
             className={`px-3 py-1.5 rounded-full border ${
-              gift.bought
+              isBought
                 ? "bg-green-50 border-green-200"
                 : "bg-white border-gray-200"
             }`}
           >
             <Text
               className={`text-xs font-semibold ${
-                gift.bought ? "text-green-700" : "text-gray-700"
+                isBought ? "text-green-700" : "text-gray-700"
               }`}
             >
-              {gift.bought ? "✓ Bought" : "Mark Bought"}
+              {isBought ? "✓ Bought" : "Mark Bought"}
             </Text>
           </TouchableOpacity>
         )}
-        <TouchableOpacity onPress={() => onEdit(gift)} className="px-3 py-1.5">
-          <Text className="text-xs text-gray-500">Edit</Text>
-        </TouchableOpacity>
-        <TouchableOpacity onPress={() => onDelete(gift)} className="px-3 py-1.5">
-          <Text className="text-xs text-red-400">Delete</Text>
-        </TouchableOpacity>
+        {purchase && (
+          <TouchableOpacity
+            onPress={() => onToggleReceived(gift, !received)}
+            className={`px-3 py-1.5 rounded-full border ${
+              received ? "bg-blue-50 border-blue-200" : "bg-white border-gray-200"
+            }`}
+          >
+            <Text className={`text-xs font-semibold ${received ? "text-blue-700" : "text-gray-700"}`}>
+              {received ? "☑ Received" : "☐ Received?"}
+            </Text>
+          </TouchableOpacity>
+        )}
+        {!orphan && (
+          <>
+            <TouchableOpacity onPress={() => onEdit(gift)} className="px-3 py-1.5">
+              <Text className="text-xs text-gray-500">Edit</Text>
+            </TouchableOpacity>
+            <TouchableOpacity onPress={() => onDelete(gift)} className="px-3 py-1.5">
+              <Text className="text-xs text-red-400">Delete</Text>
+            </TouchableOpacity>
+          </>
+        )}
       </View>
     </Card>
   );
@@ -394,6 +459,75 @@ export default function GiftsScreen() {
   const moveGiftSet = useMoveGiftSetToList();
   const deleteGift = useDeleteGift();
   const clearHolidays = useClearGiftHolidays();
+  const { data: purchases = [] } = useMyGiftPurchases(household?.id);
+  const { data: giftAlerts = [] } = useGiftAlerts(household?.id);
+  const { data: budgets = [] } = useGiftBudgets(household?.id);
+  const buyGifts = useBuyGifts();
+  const unbuyGifts = useUnbuyGifts();
+  const updatePurchase = useUpdateGiftPurchase();
+  const dismissAlerts = useDismissGiftAlerts();
+  const upsertBudget = useUpsertGiftBudget();
+  const deleteBudget = useDeleteGiftBudget();
+
+  // Budget dialog
+  const [budgetModal, setBudgetModal] = useState<{ holiday: GiftHoliday; amount: string } | null>(null);
+
+  // ── Private purchases (only the viewer's own rows ever arrive, via RLS) ──
+  // gift id → my purchase. Orphans (gift deleted) are keyed by a synthetic id.
+  const purchaseByGiftId = useMemo(() => {
+    const map = new Map<string, GiftPurchase>();
+    for (const p of purchases) {
+      if (currentMember && p.buyer_member_id !== currentMember.id) continue;
+      map.set(p.gift_id ?? ORPHAN_PREFIX + p.id, p);
+    }
+    return map;
+  }, [purchases, currentMember]);
+  const purchaseFor = (g: Gift) => purchaseByGiftId.get(g.id) ?? null;
+  const isOrphan = (g: Gift) => g.id.startsWith(ORPHAN_PREFIX);
+
+  // Gifts as the viewer sees them: anything I've Cleared is hidden from me
+  // (it stays on everyone else's list), and purchases whose gift was deleted
+  // are shown from their snapshot.
+  const listGifts = useMemo<Gift[]>(() => {
+    const live = gifts.filter((g) => {
+      const p = purchaseByGiftId.get(g.id);
+      return !(p && p.cleared_at != null);
+    });
+    const orphans: Gift[] = [];
+    for (const [key, p] of purchaseByGiftId) {
+      if (!key.startsWith(ORPHAN_PREFIX) || p.cleared_at != null) continue;
+      orphans.push({
+        id: key,
+        household_id: p.household_id,
+        recipient_member_id: p.recipient_member_id,
+        added_by_member_id: null,
+        name: p.gift_name,
+        gift_date: null,
+        priority: null,
+        store: null,
+        price: p.gift_price,
+        color_material: null,
+        size: null,
+        link: null,
+        bought: false,
+        bought_by_member_id: null,
+        bought_at: null,
+        totals_cleared_at: null,
+        holiday: null,
+        set_name: null,
+        created_at: p.created_at,
+      } as Gift);
+    }
+    return [...live, ...orphans];
+  }, [gifts, purchaseByGiftId]);
+
+  // A purchase's price: the live gift price, or the snapshot once it's deleted.
+  const giftById = useMemo(() => new Map(gifts.map((g) => [g.id, g])), [gifts]);
+  const purchasePrice = (p: GiftPurchase): number | null => {
+    const live = p.gift_id ? giftById.get(p.gift_id) : undefined;
+    const price = live ? live.price : p.gift_price;
+    return price == null ? null : Number(price);
+  };
 
   // Filter / sort state — recipient + sort + panel state persist across sessions;
   // search query is intentionally session-only (cleared on app close).
@@ -413,12 +547,14 @@ export default function GiftsScreen() {
     setName: string;
     recipientId: string | null;
     count: number;
+    /** Set items in the same page section as `gift` (what "whole set" acts on). */
+    gifts: Gift[];
   } | null>(null);
 
   // Holiday pop-up shown when a person-list gift (or set) is marked Bought.
   const [holidayPrompt, setHolidayPrompt] = useState<
     | { kind: "one"; gift: Gift }
-    | { kind: "set"; setName: string; recipientId: string; count: number }
+    | { kind: "set"; gifts: Gift[]; count: number }
     | null
   >(null);
 
@@ -502,11 +638,11 @@ export default function GiftsScreen() {
   const [editLink, setEditLink] = useState("");
   const [editSetName, setEditSetName] = useState("");
   const [editHoliday, setEditHoliday] = useState<GiftHoliday | null>(null);
-  const giftEditInitialRef = useRef({ name: "", date: "", priority: null as GiftPriority | null, store: "", price: "", color: "", size: "", link: "", setName: "", holiday: null as GiftHoliday | null });
+  const giftEditInitialRef = useRef({ name: "", date: "", priority: null as GiftPriority | null, store: "", price: "", color: "", size: "", link: "", setName: "" });
 
   const giftEditAutosave = useAutoSave({
     enabled: !!editingGift && !!household,
-    value: { name: editName, date: editDate, priority: editPriority, store: editStore, price: editPrice, color: editColor, size: editSize, link: editLink, setName: editSetName, holiday: editHoliday },
+    value: { name: editName, date: editDate, priority: editPriority, store: editStore, price: editPrice, color: editColor, size: editSize, link: editLink, setName: editSetName },
     initialValue: giftEditInitialRef.current,
     canSave: (_v) => true,
     onSave: async (v) => {
@@ -524,7 +660,6 @@ export default function GiftsScreen() {
           size: v.size.trim() || null,
           link: v.link.trim() ? normalizeUrl(v.link) : null,
           set_name: v.setName.trim() || null,
-          holiday: v.holiday,
         },
       });
     },
@@ -546,9 +681,11 @@ export default function GiftsScreen() {
 
   // Running total for current user (what they've spent across all recipients,
   // excluding items already cleared).
+  // Shared Home-list items read from `gifts`; person-list items from your
+  // private `gift_purchases` (migration 066). Bought + Received both count.
   const myRunningTotal = useMemo(() => {
     if (!currentMember) return 0;
-    return gifts
+    const home = gifts
       .filter(
         (g) =>
           g.bought &&
@@ -557,7 +694,11 @@ export default function GiftsScreen() {
           g.price != null
       )
       .reduce((sum, g) => sum + Number(g.price), 0);
-  }, [gifts, currentMember]);
+    const personal = purchases
+      .filter((p) => p.buyer_member_id === currentMember.id && p.cleared_at == null)
+      .reduce((sum, p) => sum + (purchasePrice(p) ?? 0), 0);
+    return home + personal;
+  }, [gifts, purchases, currentMember, giftById]);
 
   // The current user's running total split by holiday (UNTAGGED_KEY = no holiday,
   // which includes the Home list). Drives the breakdown line and Clear modal.
@@ -570,17 +711,82 @@ export default function GiftsScreen() {
       const key = g.holiday ?? UNTAGGED_KEY;
       out[key] = (out[key] ?? 0) + Number(g.price);
     }
+    for (const p of purchases) {
+      if (p.buyer_member_id !== currentMember.id || p.cleared_at != null) continue;
+      const price = purchasePrice(p);
+      if (price == null) continue;
+      const key = p.holiday ?? UNTAGGED_KEY;
+      out[key] = (out[key] ?? 0) + price;
+    }
     return out;
-  }, [gifts, currentMember]);
+  }, [gifts, purchases, currentMember, giftById]);
+
+  const budgetByHoliday = useMemo(() => {
+    const map = new Map<GiftHoliday, (typeof budgets)[number]>();
+    for (const b of budgets) {
+      if (currentMember && b.member_id !== currentMember.id) continue;
+      map.set(b.holiday, b);
+    }
+    return map;
+  }, [budgets, currentMember]);
+
+  const openBudgetModal = (holiday?: GiftHoliday) => {
+    const pick =
+      holiday ??
+      (budgetByHoliday.size > 0
+        ? HOLIDAY_OPTIONS.find((o) => budgetByHoliday.has(o.value))!.value
+        : "christmas");
+    const existing = budgetByHoliday.get(pick);
+    setBudgetModal({ holiday: pick, amount: existing ? String(Number(existing.amount)) : "" });
+  };
+
+  const handleSaveBudget = async () => {
+    if (!budgetModal || !household || !currentMember) return;
+    const amount = Number(budgetModal.amount.replace(/[$,\s]/g, ""));
+    if (!Number.isFinite(amount) || amount <= 0) {
+      showAlert("Enter an amount", "The budget must be a number greater than $0.");
+      return;
+    }
+    try {
+      await upsertBudget.mutateAsync({
+        householdId: household.id,
+        memberId: currentMember.id,
+        holiday: budgetModal.holiday,
+        amount: Math.round(amount * 100) / 100,
+      });
+      setBudgetModal(null);
+    } catch (e: any) {
+      showAlert("Error", e.message);
+    }
+  };
+
+  const handleDeleteBudget = () => {
+    if (!budgetModal || !household) return;
+    const existing = budgetByHoliday.get(budgetModal.holiday);
+    if (!existing) return;
+    showConfirm(
+      `Delete ${HOLIDAY_LABEL[budgetModal.holiday]} budget?`,
+      "Your spending stays the same — only the budget is removed.",
+      async () => {
+        try {
+          await deleteBudget.mutateAsync({ householdId: household.id, budgetId: existing.id });
+          setBudgetModal(null);
+        } catch (e: any) {
+          showAlert("Error", e.message);
+        }
+      },
+      true
+    );
+  };
 
   // Apply recipient filter (HOME_LIST_ID matches gifts with null recipient) + search
   const visibleGifts = useMemo(() => {
     let base =
       recipientFilter === HOME_LIST_ID
-        ? gifts.filter((g) => g.recipient_member_id == null)
+        ? listGifts.filter((g) => g.recipient_member_id == null)
         : recipientFilter
-        ? gifts.filter((g) => g.recipient_member_id === recipientFilter)
-        : gifts;
+        ? listGifts.filter((g) => g.recipient_member_id === recipientFilter)
+        : listGifts;
     if (searchQuery.trim()) {
       base = base.filter((g) => {
         const recipientName = g.recipient_member_id == null
@@ -635,7 +841,7 @@ export default function GiftsScreen() {
       });
     }
     return sorted;
-  }, [gifts, recipientFilter, sortMode, searchQuery, members]);
+  }, [listGifts, recipientFilter, sortMode, searchQuery, members]);
 
   // Group visible gifts into render units: standalone cards, or "sets" of 2+
   // items that share a set name within the same list (Feature 2).
@@ -644,15 +850,15 @@ export default function GiftsScreen() {
   type RenderUnit =
     | { type: "single"; gift: Gift }
     | { type: "set"; key: string; setName: string; recipientId: string | null; gifts: Gift[] };
-  const renderUnits = useMemo<RenderUnit[]>(() => {
+  const buildUnits = (list: Gift[]): RenderUnit[] => {
     const units: RenderUnit[] = [];
     const seen = new Set<string>();
-    for (const g of visibleGifts) {
+    for (const g of list) {
       if (g.set_name && g.set_name.trim()) {
         const key = setKeyOf(g);
         if (seen.has(key)) continue;
         seen.add(key);
-        const groupGifts = visibleGifts.filter(
+        const groupGifts = list.filter(
           (x) => x.set_name && x.set_name.trim() && setKeyOf(x) === key
         );
         if (groupGifts.length >= 2) {
@@ -669,7 +875,26 @@ export default function GiftsScreen() {
       units.push({ type: "single", gift: g });
     }
     return units;
-  }, [visibleGifts]);
+  };
+
+  // Page sections, per viewer. Home-list items always stay in the top section
+  // (their shared bought badge is unchanged). Person-list items move to Bought /
+  // Received only for the member who bought them.
+  type SectionKey = "open" | "bought" | "received";
+  const sectionOf = (g: Gift): SectionKey => {
+    const p = purchaseFor(g);
+    if (!p) return "open";
+    return p.received_at ? "received" : "bought";
+  };
+  const sections = useMemo(() => {
+    const by: Record<SectionKey, Gift[]> = { open: [], bought: [], received: [] };
+    for (const g of visibleGifts) by[sectionOf(g)].push(g);
+    return ([
+      { key: "open", title: "Not Yet Bought", units: buildUnits(by.open), count: by.open.length },
+      { key: "bought", title: "Bought", units: buildUnits(by.bought), count: by.bought.length },
+      { key: "received", title: "Received", units: buildUnits(by.received), count: by.received.length },
+    ] as const).filter((sec) => sec.count > 0);
+  }, [visibleGifts, purchaseByGiftId]);
 
   // Build store → [{ gift, recipientId }] index for cross-list hints.
   // Groups all household gifts by normalized store name.
@@ -742,7 +967,6 @@ export default function GiftsScreen() {
       size: gift.size ?? "",
       link: gift.link ?? "",
       setName: gift.set_name ?? "",
-      holiday: (gift.holiday as GiftHoliday | null) ?? null,
     };
     giftEditInitialRef.current = initial;
     setEditingGift(gift);
@@ -756,7 +980,8 @@ export default function GiftsScreen() {
     setEditSize(initial.size);
     setEditLink(initial.link);
     setEditSetName(initial.setName);
-    setEditHoliday(initial.holiday);
+    // "Bought for" chips edit your private purchase, not the shared gift.
+    setEditHoliday(purchaseFor(gift)?.holiday ?? null);
   };
 
   const handleSaveEdit = async () => {
@@ -857,19 +1082,56 @@ export default function GiftsScreen() {
     }
   };
 
+  const isHomeGift = (g: Gift) => g.recipient_member_id == null && !isOrphan(g);
+
+  // Undo "Bought" for person-list gifts: delete my private purchase rows.
+  const unbuy = async (list: Gift[]) => {
+    if (!household) return;
+    const ids = list.map((g) => purchaseFor(g)?.id).filter((x): x is string => !!x);
+    await unbuyGifts.mutateAsync({ householdId: household.id, purchaseIds: ids });
+  };
+
   const handleMarkBought = async (gift: Gift, bought: boolean) => {
     if (!household || !currentMember) return;
     // Person-list gifts ask which holiday they're for first; Home list doesn't.
-    if (bought && gift.recipient_member_id != null) {
+    if (bought && !isHomeGift(gift)) {
       setHolidayPrompt({ kind: "one", gift });
       return;
     }
+    if (!bought && isOrphan(gift)) {
+      showConfirm(
+        "Remove this purchase?",
+        `"${gift.name || "This gift"}" was deleted from the list. Removing it also takes it out of your total.`,
+        () => unbuy([gift]).catch((e: any) => showAlert("Error", e.message)),
+        true
+      );
+      return;
+    }
     try {
-      await markBought.mutateAsync({
-        id: gift.id,
+      if (isHomeGift(gift)) {
+        await markBought.mutateAsync({
+          id: gift.id,
+          householdId: household.id,
+          buyerId: currentMember.id,
+          bought,
+        });
+      } else {
+        await unbuy([gift]);
+      }
+    } catch (e: any) {
+      showAlert("Error", e.message);
+    }
+  };
+
+  const handleToggleReceived = async (gift: Gift, received: boolean) => {
+    if (!household) return;
+    const p = purchaseFor(gift);
+    if (!p) return;
+    try {
+      await updatePurchase.mutateAsync({
         householdId: household.id,
-        buyerId: currentMember.id,
-        bought,
+        purchaseId: p.id,
+        updates: { received_at: received ? new Date().toISOString() : null },
       });
     } catch (e: any) {
       showAlert("Error", e.message);
@@ -881,24 +1143,12 @@ export default function GiftsScreen() {
     const p = holidayPrompt;
     setHolidayPrompt(null);
     try {
-      if (p.kind === "set") {
-        await markSetBought.mutateAsync({
-          householdId: household.id,
-          recipientMemberId: p.recipientId,
-          setName: p.setName,
-          buyerId: currentMember.id,
-          bought: true,
-          holiday,
-        });
-      } else {
-        await markBought.mutateAsync({
-          id: p.gift.id,
-          householdId: household.id,
-          buyerId: currentMember.id,
-          bought: true,
-          holiday,
-        });
-      }
+      await buyGifts.mutateAsync({
+        householdId: household.id,
+        buyerId: currentMember.id,
+        gifts: p.kind === "set" ? p.gifts : [p.gift],
+        holiday,
+      });
     } catch (e: any) {
       showAlert("Error", e.message);
     }
@@ -907,18 +1157,21 @@ export default function GiftsScreen() {
   const handleConfirmSetBought = async (scope: "all" | "one") => {
     if (!setBoughtPrompt || !household || !currentMember) return;
     const p = setBoughtPrompt;
+    const homeSet = p.recipientId == null;
     // Marking a person-list set bought → ask for the holiday next.
-    if (p.bought && p.recipientId != null) {
+    if (p.bought && !homeSet) {
       setSetBoughtPrompt(null);
       setHolidayPrompt(
         scope === "all"
-          ? { kind: "set", setName: p.setName, recipientId: p.recipientId, count: p.count }
+          ? { kind: "set", gifts: p.gifts, count: p.gifts.length }
           : { kind: "one", gift: p.gift }
       );
       return;
     }
     try {
-      if (scope === "all") {
+      if (!homeSet) {
+        await unbuy(scope === "all" ? p.gifts : [p.gift]);
+      } else if (scope === "all") {
         await markSetBought.mutateAsync({
           householdId: household.id,
           recipientMemberId: p.recipientId,
@@ -935,6 +1188,19 @@ export default function GiftsScreen() {
         });
       }
       setSetBoughtPrompt(null);
+    } catch (e: any) {
+      showAlert("Error", e.message);
+    }
+  };
+
+  // Edit modal "Bought for" chips: change the holiday on MY purchase.
+  const handleEditHoliday = async (holiday: GiftHoliday | null) => {
+    if (!editingGift || !household) return;
+    const p = purchaseFor(editingGift);
+    if (!p) return;
+    setEditHoliday(holiday);
+    try {
+      await updatePurchase.mutateAsync({ householdId: household.id, purchaseId: p.id, updates: { holiday } });
     } catch (e: any) {
       showAlert("Error", e.message);
     }
@@ -955,10 +1221,17 @@ export default function GiftsScreen() {
 
   const handleDelete = (gift: Gift) => {
     if (!household) return;
+    const mine = purchaseFor(gift);
     showConfirm(
       "Delete gift?",
-      `"${gift.name || "This gift"}" will be removed.`,
-      () => deleteGift.mutate({ id: gift.id, householdId: household.id }),
+      `"${gift.name || "This gift"}" will be removed${
+        mine ? " from the list, your Bought section and your total" : ""
+      }.`,
+      () =>
+        deleteGift.mutate(
+          { id: gift.id, householdId: household.id, myPurchaseId: mine?.id ?? null },
+          { onError: (e: any) => showAlert("Error", e.message) }
+        ),
       true
     );
   };
@@ -974,7 +1247,7 @@ export default function GiftsScreen() {
     );
 
   const handleConfirmClear = () => {
-    if (!household || clearSelection.length === 0) return;
+    if (!household || !currentMember || clearSelection.length === 0) return;
     const holidays = clearSelection.filter((k) => k !== UNTAGGED_KEY) as GiftHoliday[];
     const includeUntagged = clearSelection.includes(UNTAGGED_KEY);
     const names = [
@@ -983,10 +1256,10 @@ export default function GiftsScreen() {
     ].join(", ");
     const detail = [
       holidays.length > 0
-        ? "Bought gifts for these holidays will be deleted from everyone's lists and removed from both totals."
+        ? "Your bought and received gifts for these holidays are removed from your sections and your total. Nothing changes on anyone else's list until the holiday's auto-clear."
         : null,
       includeUntagged
-        ? "Bought items with no holiday (including the Home list) are zeroed from the totals but stay on the lists."
+        ? "Your bought items with no holiday are removed from your view and total. Bought Home-list items are zeroed from the totals but stay on the list."
         : null,
     ]
       .filter(Boolean)
@@ -996,7 +1269,7 @@ export default function GiftsScreen() {
       detail,
       () => {
         clearHolidays.mutate(
-          { householdId: household.id, holidays, includeUntagged },
+          { householdId: household.id, buyerId: currentMember.id, holidays, includeUntagged },
           { onError: (e: any) => showAlert("Error", e.message) }
         );
         setShowClearModal(false);
@@ -1031,29 +1304,86 @@ export default function GiftsScreen() {
         />
       </View>
 
-      {/* Running total + clear */}
+      {/* Private alerts: someone else changed or deleted a gift you bought */}
+      {giftAlerts.length > 0 && household && (
+        <View className="px-4 pb-2">
+          <View className="bg-amber-50 border border-amber-300 rounded-2xl p-3">
+            <View className="flex-row items-center justify-between mb-1">
+              <Text className="text-sm font-semibold text-amber-900">🔔 Changes to gifts you bought</Text>
+              <TouchableOpacity
+                onPress={() =>
+                  dismissAlerts.mutate({ householdId: household.id, alertIds: giftAlerts.map((a) => a.id) })
+                }
+              >
+                <Text className="text-xs font-semibold text-amber-700">Dismiss all</Text>
+              </TouchableOpacity>
+            </View>
+            {giftAlerts.map((a) => (
+              <View key={a.id} className="flex-row items-start mt-1.5">
+                <Text className="flex-1 text-xs text-amber-900 mr-2">{alertMessage(a)}</Text>
+                <TouchableOpacity
+                  onPress={() => dismissAlerts.mutate({ householdId: household.id, alertIds: [a.id] })}
+                  className="px-1"
+                >
+                  <Text className="text-xs text-amber-600">✕</Text>
+                </TouchableOpacity>
+              </View>
+            ))}
+          </View>
+        </View>
+      )}
+
+      {/* Running total + budgets + clear */}
       {currentMember && (
         <View className="px-4 pb-2">
-          <Card className="flex-row items-center justify-between">
-            <View>
+          <Card className="flex-row items-start justify-between">
+            <View className="flex-1 mr-2">
               <Text className="text-xs text-gray-400 uppercase tracking-wider">
                 Your total spent
               </Text>
-              <Text className="text-xl font-bold text-gray-900 mt-1">
-                ${myRunningTotal.toFixed(2)}
-              </Text>
-              {Object.keys(myTotalsByHoliday).length > 0 && (
-                <Text className="text-xs text-gray-500 mt-0.5">
-                  {[
-                    ...HOLIDAY_OPTIONS.filter((o) => myTotalsByHoliday[o.value] != null).map(
-                      (o) => `${o.emoji} $${myTotalsByHoliday[o.value].toFixed(2)}`
-                    ),
-                    ...(myTotalsByHoliday[UNTAGGED_KEY] != null
-                      ? [`No holiday $${myTotalsByHoliday[UNTAGGED_KEY].toFixed(2)}`]
-                      : []),
-                  ].join(" · ")}
+              <View className="flex-row items-center flex-wrap gap-2 mt-1">
+                <Text className="text-xl font-bold text-gray-900">
+                  ${myRunningTotal.toFixed(2)}
                 </Text>
-              )}
+                <TouchableOpacity
+                  onPress={() => openBudgetModal()}
+                  className="px-3 py-1 rounded-full bg-blue-50 border border-blue-200"
+                >
+                  <Text className="text-xs font-semibold text-blue-700">
+                    {budgetByHoliday.size > 0 ? "Edit Budget" : "Create Budget"}
+                  </Text>
+                </TouchableOpacity>
+              </View>
+              {/* One line per budget: that holiday's spend vs. its budget. */}
+              {HOLIDAY_OPTIONS.filter((o) => budgetByHoliday.has(o.value)).map((o) => {
+                const budget = Number(budgetByHoliday.get(o.value)!.amount);
+                const spent = myTotalsByHoliday[o.value] ?? 0;
+                return (
+                  <TouchableOpacity key={o.value} onPress={() => openBudgetModal(o.value)} className="mt-1">
+                    <Text className="text-sm text-gray-600">
+                      {o.emoji} {o.label}{" "}
+                      <Text className={`font-bold ${budgetColorClass(spent, budget)}`}>
+                        ${spent.toFixed(2)}
+                      </Text>
+                      <Text className="text-gray-500"> / ${budget.toFixed(2)}</Text>
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+              {/* Holidays without a budget keep the compact breakdown line. */}
+              {(() => {
+                const parts = [
+                  ...HOLIDAY_OPTIONS.filter(
+                    (o) => myTotalsByHoliday[o.value] != null && !budgetByHoliday.has(o.value)
+                  ).map((o) => `${o.emoji} $${myTotalsByHoliday[o.value].toFixed(2)}`),
+                  ...(myTotalsByHoliday[UNTAGGED_KEY] != null
+                    ? [`No holiday $${myTotalsByHoliday[UNTAGGED_KEY].toFixed(2)}`]
+                    : []),
+                ];
+                return parts.length > 0 ? (
+                  <Text className="text-xs text-gray-500 mt-0.5">{parts.join(" · ")}</Text>
+                ) : null;
+              })()}
             </View>
             <TouchableOpacity
               onPress={openClearModal}
@@ -1189,7 +1519,12 @@ export default function GiftsScreen() {
             </Text>
           </View>
         ) : (
-          renderUnits.map((unit) => {
+          sections.map((section) => (
+          <View key={section.key}>
+            <Text className="text-xs font-bold text-gray-700 uppercase tracking-wider mb-2 mt-1 px-1">
+              {section.title} ({section.count})
+            </Text>
+          {section.units.map((unit) => {
             // Label shown above a card/set when viewing all lists together.
             const listLabel = (recipientId: string | null) => {
               if (recipientFilter !== null) return null;
@@ -1225,6 +1560,8 @@ export default function GiftsScreen() {
                         <GiftCard
                           key={g.id}
                           gift={g}
+                          purchase={purchaseFor(g)}
+                          orphan={false}
                           canSeeBought={flags.canSeeBought}
                           canMarkBought={flags.canMarkBought}
                           buyerName={flags.buyerName}
@@ -1236,8 +1573,10 @@ export default function GiftsScreen() {
                               setName: unit.setName,
                               recipientId: unit.recipientId,
                               count: unit.gifts.length,
+                              gifts: unit.gifts,
                             })
                           }
+                          onToggleReceived={handleToggleReceived}
                           onEdit={openEdit}
                           onDelete={handleDelete}
                         />
@@ -1255,17 +1594,22 @@ export default function GiftsScreen() {
                 {listLabel(g.recipient_member_id ?? null)}
                 <GiftCard
                   gift={g}
+                  purchase={purchaseFor(g)}
+                  orphan={isOrphan(g)}
                   canSeeBought={flags.canSeeBought}
                   canMarkBought={flags.canMarkBought}
                   buyerName={flags.buyerName}
-                  storeHint={buildStoreHint(g)}
+                  storeHint={isOrphan(g) ? null : buildStoreHint(g)}
                   onMarkBought={handleMarkBought}
+                  onToggleReceived={handleToggleReceived}
                   onEdit={openEdit}
                   onDelete={handleDelete}
                 />
               </View>
             );
-          })
+          })}
+          </View>
+          ))
         )}
       </ScrollView>
 
@@ -1322,7 +1666,7 @@ export default function GiftsScreen() {
               {holidayPrompt?.kind === "set"
                 ? `Pick the holiday for the set of ${holidayPrompt.count}.`
                 : "Pick the holiday this gift is for."}{" "}
-              It's cleared off the list after that holiday.
+              Only you can see that you bought it. It's cleared off the list after that holiday.
             </Text>
             {HOLIDAY_OPTIONS.map((o) => (
               <TouchableOpacity
@@ -1342,6 +1686,82 @@ export default function GiftsScreen() {
         </View>
       </Modal>
 
+      {/* ── Budget dialog (create / edit / delete; one budget per holiday) ──── */}
+      <Modal
+        visible={!!budgetModal}
+        animationType="fade"
+        transparent
+        onRequestClose={() => setBudgetModal(null)}
+      >
+        <View className="flex-1 bg-black/40 items-center justify-center px-8">
+          <View className="bg-white rounded-2xl p-5 w-full max-w-[360px]">
+            <Text className="text-base font-semibold text-gray-900 mb-1">
+              {budgetModal && budgetByHoliday.has(budgetModal.holiday) ? "Edit Budget" : "Create Budget"}
+            </Text>
+            <Text className="text-sm text-gray-500 mb-4">
+              Pick the holiday, then enter how much you want to spend. Only you can see your budgets.
+            </Text>
+            <Text className="text-sm font-medium text-gray-700 mb-2">Holiday</Text>
+            <View className="flex-row flex-wrap gap-2 mb-4">
+              {HOLIDAY_OPTIONS.map((o) => {
+                const active = budgetModal?.holiday === o.value;
+                const existing = budgetByHoliday.get(o.value);
+                return (
+                  <TouchableOpacity
+                    key={o.value}
+                    onPress={() =>
+                      setBudgetModal({
+                        holiday: o.value,
+                        amount: existing ? String(Number(existing.amount)) : "",
+                      })
+                    }
+                    className={`px-3 py-1.5 rounded-full border ${
+                      active ? "bg-blue-600 border-blue-600" : "bg-white border-gray-200"
+                    }`}
+                  >
+                    <Text className={`text-sm font-medium ${active ? "text-white" : "text-gray-700"}`}>
+                      {o.emoji} {o.label}
+                      {existing ? " ✓" : ""}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+            <Text className="text-sm font-medium text-gray-700 mb-1">Budget amount</Text>
+            <TextInput
+              className="bg-white border border-gray-200 rounded-xl px-3 py-2.5 text-sm text-gray-900 mb-4"
+              value={budgetModal?.amount ?? ""}
+              onChangeText={(t) => setBudgetModal((prev) => (prev ? { ...prev, amount: t } : prev))}
+              placeholder="e.g. 500"
+              placeholderTextColor="#9ca3af"
+              keyboardType="decimal-pad"
+            />
+            <TouchableOpacity
+              onPress={handleSaveBudget}
+              disabled={upsertBudget.isPending}
+              className="bg-blue-600 rounded-xl py-3 items-center mb-2"
+            >
+              <Text className="text-white text-sm font-semibold">
+                {upsertBudget.isPending ? "Saving…" : "Save budget"}
+              </Text>
+            </TouchableOpacity>
+            {budgetModal && budgetByHoliday.has(budgetModal.holiday) && (
+              <TouchableOpacity
+                onPress={handleDeleteBudget}
+                className="bg-white border border-red-200 rounded-xl py-3 items-center mb-2"
+              >
+                <Text className="text-red-600 text-sm font-semibold">
+                  Delete {HOLIDAY_LABEL[budgetModal.holiday]} budget
+                </Text>
+              </TouchableOpacity>
+            )}
+            <TouchableOpacity onPress={() => setBudgetModal(null)} className="py-2 items-center">
+              <Text className="text-gray-400 text-sm">Cancel</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+
       {/* ── Clear modal (pick one or more holidays) ─────────────────────────── */}
       <Modal
         visible={showClearModal}
@@ -1355,8 +1775,8 @@ export default function GiftsScreen() {
               Which holidays do you want to clear?
             </Text>
             <Text className="text-sm text-gray-500 mb-4">
-              Select one or more. Bought gifts for those holidays are deleted from
-              the lists and their amounts drop off both totals.
+              Select one or more. Your bought and received gifts for those holidays
+              leave your view and your total. Other people's lists don't change.
             </Text>
             {[
               ...HOLIDAY_OPTIONS.map((o) => ({ key: o.value as string, label: `${o.emoji} ${o.label}` })),
@@ -1382,7 +1802,7 @@ export default function GiftsScreen() {
               );
             })}
             <Text className="text-xs text-gray-400 mb-3">
-              "No holiday / Home list" only zeroes the totals — those items stay on the lists.
+              Home-list items only get zeroed from the totals — they stay on the list.
             </Text>
             <TouchableOpacity
               onPress={handleConfirmClear}
@@ -1565,8 +1985,8 @@ export default function GiftsScreen() {
 
             {/* Holiday — only for bought person-list gifts, and never shown to
                 the recipient (it would give the surprise away). */}
-            {editingGift?.bought &&
-              editRecipient !== HOME_LIST_ID &&
+            {editingGift &&
+              purchaseFor(editingGift) &&
               editingGift.recipient_member_id !== currentMember?.id && (
                 <>
                   <Text className="text-sm font-medium text-gray-700 mb-2">Bought for</Text>
@@ -1576,7 +1996,7 @@ export default function GiftsScreen() {
                       return (
                         <TouchableOpacity
                           key={o.value}
-                          onPress={() => setEditHoliday(active ? null : o.value)}
+                          onPress={() => handleEditHoliday(active ? null : o.value)}
                           className={`px-3 py-1.5 rounded-full border ${
                             active ? "bg-blue-600 border-blue-600" : "bg-white border-gray-200"
                           }`}
