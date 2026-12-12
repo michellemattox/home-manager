@@ -194,6 +194,13 @@ Marking a **person-list** gift Bought opens a holiday pop-up (Birthday / Christm
 - **Total** = bought Home-list items (from `gifts`) + your uncleared purchases (live gift price, or snapshot once deleted). Received items still count.
 - **Budgets** (`gift_budgets`): private, one per member per holiday, no year (holiday totals reset via auto-clear). Each budget line shows that holiday's spend vs. budget: normal under 90%, orange 90% to under 100%, red at 100%+. The button reads "Create Budget" until one exists, then "Edit Budget"; tapping a budget line edits that one.
 
+### Gift Change Pop-up & Badges (migration 067)
+On each **visit**, Home pops up "Sean has added: … / Sean has modified: …" for gifts other members changed since the viewer's last visit, and the Gifts tab badges those items **New** / **Recently Modified** for that visit only.
+- `gifts.updated_at / updated_by_member_id` are stamped by the `gifts_stamp_modified` BEFORE UPDATE trigger, but only when a visible field changes (name, price, store, priority, color, size, link, date, set, list). Bought/holiday edits never stamp, so nothing hints at a purchase. "Added" uses `created_at` + `added_by_member_id`.
+- Last-seen lives in `member_gift_seen` (no Data API grants) and is touched only through RPC `mark_gifts_seen(p_member_id)`, which returns the previous time and stores now().
+- `useGiftSeenSession` (mounted in `app/(app)/_layout.tsx`) starts a visit at launch, and again on returning after ≥10 min in the background (`NEW_VISIT_AFTER_MS`). It also stamps on going to the background. The visit's `since` lives in `giftSessionStore` (in memory, **not persisted**). `useGiftChanges(gifts, memberId)` does the added/modified split.
+- Home evaluates the pop-up once per visit: the first time Home is focused with gift data fetched after the visit started. Nothing to report → it's marked done, so mid-visit changes never pop up later (they still get badges).
+
 ### Garden On/Off (migration 064)
 `garden_areas.is_active` is toggled from the Switch on each garden card (`useSetGardenAreaActive`). `recurring_tasks.garden_area_id` / `tasks.garden_area_id` link a task to a garden via the optional `GardenPicker` in the task forms. `useTasks` / `useRecurringTasks` embed `garden_area:garden_areas(is_active)` and drop off-garden rows via `withoutSwitchedOffGardens` (which also strips the join), so they vanish from Home, Tasks and the overdue badge; `send-reminders` skips them too, and Home's watering card skips off gardens. Switching a garden back on fast-forwards its overdue recurring tasks with `firstFutureOccurrence`.
 

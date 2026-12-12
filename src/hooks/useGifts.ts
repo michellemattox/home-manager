@@ -22,7 +22,7 @@ export function useGifts(householdId: string | undefined) {
 export function useCreateGift() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async (gift: Omit<Gift, "id" | "created_at" | "bought" | "bought_by_member_id" | "bought_at" | "totals_cleared_at" | "holiday">) => {
+    mutationFn: async (gift: Omit<Gift, "id" | "created_at" | "bought" | "bought_by_member_id" | "bought_at" | "totals_cleared_at" | "holiday" | "updated_at" | "updated_by_member_id">) => {
       const { data, error } = await supabase
         .from("gifts")
         .insert(gift)

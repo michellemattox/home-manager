@@ -16,6 +16,7 @@ import { useHouseholdStore } from "@/stores/householdStore";
 import { useAuthStore } from "@/stores/authStore";
 import { useGiftFilterStore } from "@/stores/giftFilterStore";
 import { useAppRefresh } from "@/hooks/useAppRefresh";
+import { useGiftChanges, type GiftChangeTag } from "@/hooks/useGiftChanges";
 import {
   useGifts,
   useCreateGift,
@@ -300,12 +301,15 @@ function GiftCard({
   canMarkBought,
   buyerName,
   storeHint,
+  changeTag,
   onMarkBought,
   onToggleReceived,
   onEdit,
   onDelete,
 }: {
   gift: Gift;
+  /** Session-only flag: someone else added / modified this since your last visit. */
+  changeTag?: GiftChangeTag | null;
   /** The viewer's own private purchase of this gift (person lists), if any. */
   purchase: GiftPurchase | null;
   /** The gift was deleted from the list; this card is built from the purchase snapshot. */
@@ -355,13 +359,19 @@ function GiftCard({
             </Text>
           )}
         </View>
-        {gift.priority && (
-          <Badge
-            label={gift.priority.charAt(0).toUpperCase() + gift.priority.slice(1)}
-            variant={PRIORITY_VARIANT[gift.priority]}
-            size="sm"
-          />
-        )}
+        <View className="flex-row flex-wrap justify-end gap-1">
+          {changeTag === "new" && <Badge label="New" variant="success" size="sm" />}
+          {changeTag === "modified" && (
+            <Badge label="Recently Modified" variant="purple" size="sm" />
+          )}
+          {gift.priority && (
+            <Badge
+              label={gift.priority.charAt(0).toUpperCase() + gift.priority.slice(1)}
+              variant={PRIORITY_VARIANT[gift.priority]}
+              size="sm"
+            />
+          )}
+        </View>
       </View>
 
       <View className="flex-row flex-wrap gap-x-3 gap-y-1">
@@ -451,6 +461,8 @@ export default function GiftsScreen() {
   const currentMember = members.find((m) => m.user_id === user?.id);
 
   const { data: gifts = [], isLoading } = useGifts(household?.id);
+  // "New" / "Recently Modified" badges — this visit only (see useGiftChanges).
+  const { tags: changeTags } = useGiftChanges(gifts, currentMember?.id);
   const { refreshing, onRefresh } = useAppRefresh();
   const createGift = useCreateGift();
   const updateGift = useUpdateGift();
@@ -516,6 +528,8 @@ export default function GiftsScreen() {
         holiday: null,
         set_name: null,
         created_at: p.created_at,
+        updated_at: null,
+        updated_by_member_id: null,
       } as Gift);
     }
     return [...live, ...orphans];
@@ -829,6 +843,17 @@ export default function GiftsScreen() {
         if (!a.gift_date) return 1;
         if (!b.gift_date) return -1;
         return a.gift_date.localeCompare(b.gift_date);
+      });
+    } else if (sortMode === "date_added_newest") {
+      sorted.sort((a, b) => {
+        // Newest → oldest by gift_date (defaults to the day it was added).
+        // Same day: most recently created first. No gift_date: to the end.
+        if (a.gift_date !== b.gift_date) {
+          if (!a.gift_date) return 1;
+          if (!b.gift_date) return -1;
+          return b.gift_date.localeCompare(a.gift_date);
+        }
+        return new Date(b.created_at ?? 0).getTime() - new Date(a.created_at ?? 0).getTime();
       });
     } else if (sortMode === "store") {
       sorted.sort((a, b) => {
@@ -1481,6 +1506,7 @@ export default function GiftsScreen() {
             { v: "priority", l: "Priority (High → Low)" },
             { v: "price", l: "Price (High → Low)" },
             { v: "date_added", l: "Date Added (Oldest)" },
+            { v: "date_added_newest", l: "Date Added (Newest)" },
             { v: "store", l: "Store (A → Z)" },
           ] as const).map((s) => {
             const active = sortMode === s.v;
@@ -1566,6 +1592,7 @@ export default function GiftsScreen() {
                           canMarkBought={flags.canMarkBought}
                           buyerName={flags.buyerName}
                           storeHint={null}
+                          changeTag={changeTags.get(g.id)}
                           onMarkBought={(gift, bought) =>
                             setSetBoughtPrompt({
                               gift,
@@ -1600,6 +1627,7 @@ export default function GiftsScreen() {
                   canMarkBought={flags.canMarkBought}
                   buyerName={flags.buyerName}
                   storeHint={isOrphan(g) ? null : buildStoreHint(g)}
+                  changeTag={changeTags.get(g.id)}
                   onMarkBought={handleMarkBought}
                   onToggleReceived={handleToggleReceived}
                   onEdit={openEdit}

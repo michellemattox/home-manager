@@ -24,7 +24,7 @@ const storage =
     ? createJSONStorage(getWebStorage)
     : createJSONStorage(() => AsyncStorage);
 
-export type GiftSortMode = "priority" | "price" | "date_added" | "store";
+export type GiftSortMode = "priority" | "price" | "date_added" | "date_added_newest" | "store";
 
 interface GiftFilterState {
   /** Recipient member id, "__home__" sentinel, or null = show all. */

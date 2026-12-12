@@ -6,6 +6,8 @@ import { useOverdueOrDueTodayCount } from "@/hooks/useRecurringTasks";
 import { useHouseholdStore } from "@/stores/householdStore";
 import { useGlobalRealtime } from "@/hooks/useRealtimeInvalidate";
 import { useTrackLastTab } from "@/hooks/useTrackLastTab";
+import { useGiftSeenSession } from "@/hooks/useGiftChanges";
+import { useAuthStore } from "@/stores/authStore";
 import { WebPullToRefresh } from "@/components/WebPullToRefresh";
 
 // Tapping a tab while inside a nested screen (e.g. an activity detail) should
@@ -68,6 +70,12 @@ export default function AppLayout() {
 
   // Track which tab the user was last on so detail screens can return there.
   useTrackLastTab();
+
+  // Start a gift "visit": loads when this member last saw the app, so Home can
+  // pop up what others added/modified and Gifts can badge those items.
+  const userId = useAuthStore((s) => s.user?.id);
+  const memberId = useHouseholdStore((s) => s.members.find((m) => m.user_id === userId)?.id);
+  useGiftSeenSession(memberId);
 
   return (
     <>

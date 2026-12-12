@@ -1151,6 +1151,8 @@ export type Database = {
           size: string | null
           store: string | null
           totals_cleared_at: string | null
+          updated_at: string | null
+          updated_by_member_id: string | null
         }
         Insert: {
           holiday?: string | null
@@ -1172,6 +1174,8 @@ export type Database = {
           size?: string | null
           store?: string | null
           totals_cleared_at?: string | null
+          updated_at?: string | null
+          updated_by_member_id?: string | null
         }
         Update: {
           holiday?: string | null
@@ -1193,6 +1197,8 @@ export type Database = {
           size?: string | null
           store?: string | null
           totals_cleared_at?: string | null
+          updated_at?: string | null
+          updated_by_member_id?: string | null
         }
         Relationships: [
           {
@@ -2551,6 +2557,10 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      mark_gifts_seen: {
+        Args: { p_member_id: string }
+        Returns: string | null
+      }
       create_household_with_member: {
         Args: {
           p_color_hex?: string

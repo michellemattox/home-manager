@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from "react";
+import React, { useState, useMemo, useEffect, useCallback } from "react";
 import {
   View,
   Text,
@@ -7,7 +7,7 @@ import {
   RefreshControl,
   Modal,
 } from "react-native";
-import { useRouter } from "expo-router";
+import { useRouter, useFocusEffect } from "expo-router";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useHouseholdStore } from "@/stores/householdStore";
 import { useAuthStore } from "@/stores/authStore";
@@ -46,6 +46,10 @@ import { useGardenWatering, useGardenWeatherLogs } from "@/hooks/useGarden";
 import { significantRainDates, isHotRecently, computeWaterStatus, todayISO, type WaterStatus } from "@/lib/gardenCatalog";
 import type { GardenArea } from "@/types/app.types";
 import { useAppRefresh } from "@/hooks/useAppRefresh";
+import { useGifts } from "@/hooks/useGifts";
+import { useGiftChanges } from "@/hooks/useGiftChanges";
+import { useGiftSessionStore } from "@/stores/giftSessionStore";
+import { GiftChangesModal } from "@/components/GiftChangesModal";
 
 function greeting() {
   const hour = new Date().getHours();
@@ -443,6 +447,33 @@ export default function HomeScreen() {
   const { data: allTripTasks = [] } = useAllTripTasks(household?.id);
   const { data: trips = [] } = useTrips(household?.id);
   const { data: goals = [] } = useGoals(household?.id);
+
+  // "What's new in Gifts since your last visit" pop-up. Evaluated once per
+  // visit, the first time Home is focused with fresh gift data: it shows if
+  // there's anything to report, otherwise it's marked done so a change that
+  // arrives mid-visit doesn't pop up later (those still get Gifts-tab badges).
+  const [homeFocused, setHomeFocused] = useState(false);
+  useFocusEffect(
+    useCallback(() => {
+      setHomeFocused(true);
+      return () => setHomeFocused(false);
+    }, [])
+  );
+  const { data: gifts = [], dataUpdatedAt: giftsUpdatedAt } = useGifts(household?.id);
+  const giftChanges = useGiftChanges(gifts, currentMember?.id);
+  const giftSessionReady = useGiftSessionStore(
+    (s) => !!currentMember && s.memberId === currentMember.id
+  );
+  const giftSessionStartedAt = useGiftSessionStore((s) => s.startedAt);
+  const giftsFresh = giftSessionReady && giftsUpdatedAt >= giftSessionStartedAt;
+  const giftPopupDismissed = useGiftSessionStore((s) => s.popupDismissed);
+  const dismissGiftPopup = useGiftSessionStore((s) => s.dismissPopup);
+  const hasGiftChanges = giftChanges.added.length + giftChanges.modified.length > 0;
+  const giftPopupReady = homeFocused && giftsFresh && giftSessionReady && !giftPopupDismissed;
+  useEffect(() => {
+    if (giftPopupReady && !hasGiftChanges) dismissGiftPopup();
+  }, [giftPopupReady, hasGiftChanges, dismissGiftPopup]);
+  const showGiftPopup = giftPopupReady && hasGiftChanges;
 
   // Foster Puppy — when a current puppy is set, the Home pill opens the log
   // dialog directly instead of routing to the profile screen.
@@ -1318,6 +1349,15 @@ export default function HomeScreen() {
           </ScrollView>
         </SafeAreaView>
       </Modal>
+
+      {/* Gift list updates since last visit */}
+      <GiftChangesModal
+        visible={showGiftPopup}
+        added={giftChanges.added}
+        modified={giftChanges.modified}
+        members={members}
+        onClose={dismissGiftPopup}
+      />
 
       {/* Foster Puppy log dialog */}
       {currentPuppy && (
